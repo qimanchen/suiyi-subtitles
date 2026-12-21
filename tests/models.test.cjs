@@ -6,6 +6,7 @@ const context = { URL, AbortSignal };
 vm.runInNewContext(fs.readFileSync('extension/models.js', 'utf8'), context);
 const models = context.SuiyiModels;
 const base = { protocol: 'openai', baseUrl: 'https://vendor.example/v1/', apiKey: 'secret', model: 'custom-model', targetLanguage: 'Chinese' };
+const plain = value => JSON.parse(JSON.stringify(value));
 
 test('custom vendors use a standard chat request, no Qwen-specific parameters', () => {
   const call = models.request(base, 'Hello');
@@ -15,6 +16,22 @@ test('custom vendors use a standard chat request, no Qwen-specific parameters', 
   assert.equal(call.body.messages[1].content, 'Hello');
   assert.equal(call.body.translation_options, undefined);
   assert.equal(models.request({ ...base, baseUrl: call.url }, 'Hello').url, call.url);
+});
+test('Volcengine and Zhipu use thinking.type, defaulting to enabled', () => {
+  for (const presetId of ['volcengine', 'zhipu']) {
+    const preset = models.presets[presetId];
+    const config = models.normalize({ ...base, ...preset, model: 'test-model', presetId });
+    assert.equal(config.enableThinking, true);
+    assert.equal(models.request(config, 'Hello').body.thinking.type, 'enabled');
+    assert.equal(models.request({ ...config, enableThinking: false }, 'Hello').body.thinking.type, 'disabled');
+  }
+});
+test('OpenAI-compatible vendors only send thinking controls when explicitly configured', () => {
+  assert.equal(models.request(base, 'Hello').body.thinking, undefined);
+  const config = { ...base, thinkingStyle: 'type' };
+  assert.equal(models.request(config, 'Hello').body.thinking.type, 'enabled');
+  assert.equal(models.request({ ...config, enableThinking: false }, 'Hello').body.thinking.type, 'disabled');
+  assert.throws(() => models.normalize({ ...base, thinkingStyle: 'unknown' }), /思考参数格式/);
 });
 test('Claude and Gemini use their native authentication and response shapes', async () => {
   for (const [protocol, response, header, suffix] of [
@@ -87,8 +104,48 @@ test('terminology is domain and target-language scoped; cache separates domains 
   assert.equal(models.request(config, text, dog).body.translation_options.terms, undefined);
   assert.equal(models.request({ ...config, targetLanguage: 'Japanese' }, text, rag).body.translation_options.terms, undefined);
   assert.notEqual(models.cacheIdentity(base, text, dog), models.cacheIdentity(base, text, rag));
-  assert.equal(JSON.parse(models.cacheIdentity(base, text, rag))[0], 3);
+  assert.equal(JSON.parse(models.cacheIdentity(base, text, rag))[0], 4);
   assert.equal(models.request(config, text, { title: 'x'.repeat(10000) }).body.translation_options.domains.length < 1100, true);
+});
+
+test('thinking settings separate caches while missing and explicitly enabled share an identity', () => {
+  const config = { ...base, thinkingStyle: 'type' };
+  assert.equal(models.cacheIdentity(base, 'Hello'), models.cacheIdentity({ ...base, enableThinking: true }, 'Hello'));
+  assert.notEqual(models.cacheIdentity(config, 'Hello'), models.cacheIdentity({ ...config, enableThinking: false }, 'Hello'));
+});
+
+test('provider usage is normalized across OpenAI, Claude and Gemini responses', () => {
+  assert.deepEqual(plain(models.extractUsage('openai', { usage: { prompt_tokens: 12, completion_tokens: 3 } })), { inputTokens: 12, outputTokens: 3 });
+  assert.deepEqual(plain(models.extractUsage('qwen-mt', { usage: { input_tokens: 8, output_tokens: 2 } })), { inputTokens: 8, outputTokens: 2 });
+  assert.deepEqual(plain(models.extractUsage('anthropic', { usage: { input_tokens: 5, cache_creation_input_tokens: 20, cache_read_input_tokens: 30, output_tokens: 4 } })), { inputTokens: 55, outputTokens: 4 });
+  assert.deepEqual(plain(models.extractUsage('gemini', { usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 6, thoughtsTokenCount: 4, totalTokenCount: 20 } })), { inputTokens: 10, outputTokens: 10 });
+  assert.deepEqual(plain(models.extractUsage('gemini', { usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 6, thoughtsTokenCount: 4 } })), { inputTokens: 10, outputTokens: 10 });
+  assert.equal(models.extractUsage('openai', {}), null);
+  assert.equal(models.extractUsage('openai', { usage: { prompt_tokens: '12' } }), null);
+});
+
+test('successful translation reports provider usage once for billing aggregation', async () => {
+  let reported;
+  const result = await models.translate(base, 'Hello', async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: '你好' } }], usage: { prompt_tokens: 11, completion_tokens: 7 } }) }), {}, async usage => { reported = usage; });
+  assert.equal(result, '你好');
+  assert.deepEqual(plain(reported), { inputTokens: 11, outputTokens: 7 });
+});
+
+test('source anchor alignment validates numbered JSON and uses the same model protocol', async () => {
+  const anchors = ['First source clause,', 'second source clause.'];
+  let requestBody;
+  const result = await models.align(base, 'First source clause, second source clause.', ['第一段', '第二段'], async (url, options) => {
+    requestBody = JSON.parse(options.body);
+    return { ok: true, json: async () => ({ choices: [{ message: { content: '```json\n' + JSON.stringify({ anchors: anchors.map(source_part => ({ source_part })) }) + '\n```' } }] }) };
+  });
+  assert.deepEqual(plain(result), anchors);
+  assert.match(requestBody.messages[0].content, /VERBATIM/);
+  assert.match(requestBody.messages[1].content, /First source clause/);
+  assert.deepEqual(plain(models.parseAlignmentResponse(JSON.stringify({ anchors: [{ source_part_1: 'A', source_part_2: 'B' }] }), 2)), ['A', 'B']);
+  assert.throws(() => models.parseAlignmentResponse(JSON.stringify({ anchors: [{ source_part: 'A' }] }), 2), /片段数量/);
+  assert.throws(() => models.parseAlignmentResponse('not json', 2));
+  assert.notEqual(models.alignmentCacheIdentity(base, 'source', ['A', 'B']), models.alignmentCacheIdentity(base, 'source', ['A', 'C']));
+  await assert.rejects(models.align({ ...base, protocol: 'qwen-mt' }, 'source', ['A', 'B'], async () => { throw new Error('must not fetch'); }), /专用接口/);
 });
 
 test('transient model failures are retryable but invalid configuration is not', async () => {

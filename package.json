@@ -9,7 +9,7 @@
   },
   "scripts": {
     "check": "node scripts/check.mjs",
-    "test": "node --test tests/adapters.test.cjs tests/background.test.cjs tests/models.test.cjs tests/library.test.cjs tests/library-api.test.cjs tests/mcp.test.cjs tests/translation-queue.test.cjs tests/youtube.test.cjs",
+    "test": "node --test tests/adapters.test.cjs tests/background.test.cjs tests/models.test.cjs tests/usage.test.cjs tests/library.test.cjs tests/library-api.test.cjs tests/mcp.test.cjs tests/translation-queue.test.cjs tests/runtime.test.cjs tests/timeline-recovery.test.cjs tests/youtube.test.cjs",
     "test:browser": "node tests/browser-smoke.cjs && node tests/popup-smoke.cjs && node tests/extension-e2e.cjs && node tests/youtube-e2e.cjs",
     "test:live": "node tests/live-course-smoke.cjs"
   },

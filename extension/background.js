@@ -1,5 +1,6 @@
-importScripts('models.js', 'library-core.js', 'library-store.js', 'library-api.js');
-const pending = new Map();
+importScripts('models.js', 'usage.js', 'library-core.js', 'library-store.js', 'library-api.js');
+const pending = new Map(), alignmentPending = new Map();
+let usageWrites = Promise.resolve();
 const subscribers = new Set();
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 chrome.runtime.onInstalled.addListener(async () => {
@@ -16,6 +17,11 @@ chrome.runtime.onInstalled.addListener(async () => {
     if (Number.isInteger(updateReturn.updateTabId)) await chrome.tabs.remove(updateReturn.updateTabId);
   } catch { /* 用户已经关闭了课页时不再操作其他标签。 */ }
 });
+function scheduleLibraryCleanup() {
+  SuiyiLibraryApi.checkCleanup(false).catch(() => {});
+}
+chrome.runtime.onStartup.addListener(scheduleLibraryCleanup);
+chrome.runtime.onInstalled.addListener(scheduleLibraryCleanup);
 function isSupported(sender) {
   try {
     const url = new URL(sender.url || sender.tab?.url);
@@ -31,7 +37,10 @@ async function openExtensionPage(filename) {
   return tabs.length ? chrome.tabs.update(tabs[0].id, { active: true }) : chrome.tabs.create({ url });
 }
 async function publicSettings() {
-  const settings = await chrome.storage.local.get({ enabled: false, mode: 'translate', subtitlePositions: {}, historyEnabled: true });
+  const settings = await chrome.storage.local.get({ enabled: false, mode: 'translate', subtitlePositions: {}, historyEnabled: true, subtitleBackgroundOpacity: 82 });
+  settings.subtitleBackgroundOpacity = typeof settings.subtitleBackgroundOpacity === 'number' && Number.isFinite(settings.subtitleBackgroundOpacity)
+    ? Math.max(0, Math.min(100, settings.subtitleBackgroundOpacity))
+    : 82;
   settings.configurationError = '';
   if (settings.enabled && settings.mode === 'translate') {
     try {
@@ -43,23 +52,38 @@ async function publicSettings() {
   return settings;
 }
 chrome.storage.onChanged.addListener(async (changes, area) => {
-  if (area !== 'local' || !['enabled', 'mode', 'apiKey', 'model', 'providerConfig', 'subtitlePositions', 'historyEnabled'].some(key => key in changes)) return;
+  if (area !== 'local' || !['enabled', 'mode', 'apiKey', 'model', 'providerConfig', 'subtitlePositions', 'historyEnabled', 'subtitleBackgroundOpacity'].some(key => key in changes)) return;
   const settings = await publicSettings();
   for (const tabId of subscribers) {
     chrome.tabs.sendMessage(tabId, { type: 'settings', settings }).catch(() => subscribers.delete(tabId));
   }
 });
 
-async function translate(text, context = {}) {
+function recordUsage(config, usage, sourceText = '') {
+  const job = usageWrites.catch(() => {}).then(async () => {
+    const stored = await chrome.storage.local.get(SuiyiUsage.storageKey);
+    const sourceWords = SuiyiUsage.countEnglishWords(sourceText);
+    const stats = SuiyiUsage.add(stored[SuiyiUsage.storageKey], config, { ...usage, sourceWords });
+    await chrome.storage.local.set({ [SuiyiUsage.storageKey]: stats });
+  });
+  usageWrites = job.catch(() => {});
+  return job.catch(error => {
+    console.warn('source=background.js:67 Failed to persist model token usage', error);
+  });
+}
+
+async function translate(text, context = {}, force = false) {
   const config = SuiyiModels.normalize(SuiyiModels.readConfig(await chrome.storage.local.get(['providerConfig', 'apiKey', 'model'])));
   if (!await chrome.permissions.contains({ origins: [SuiyiModels.permissionOrigin(config)] })) throw new Error('请在随译设置中保存配置，允许访问所选模型服务');
   const key = SuiyiModels.cacheIdentity(config, text, context);
   const cacheKey = 't:' + Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))).map(x => x.toString(16).padStart(2, '0')).join('');
-  const cached = await chrome.storage.local.get(cacheKey);
-  if (cached[cacheKey]) return cached[cacheKey];
+  if (!force) {
+    const cached = await chrome.storage.local.get(cacheKey);
+    if (cached[cacheKey]) return cached[cacheKey];
+  }
   if (pending.has(key)) return pending.get(key);
   const job = (async () => {
-    const result = await SuiyiModels.translate(config, text, fetch, context);
+    const result = await SuiyiModels.translate(config, text, fetch, context, usage => recordUsage(config, usage, text));
     // 限制本地缓存条目，避免长期观看占满扩展存储。
     const all = await chrome.storage.local.get(null);
     const keys = Object.keys(all).filter(k => k.startsWith('t:'));
@@ -69,6 +93,28 @@ async function translate(text, context = {}) {
   })();
   pending.set(key, job);
   try { return await job; } finally { pending.delete(key); }
+}
+
+async function alignSubtitles(text, parts, force = false) {
+  const config = SuiyiModels.normalize(SuiyiModels.readConfig(await chrome.storage.local.get(['providerConfig', 'apiKey', 'model'])));
+  if (!await chrome.permissions.contains({ origins: [SuiyiModels.permissionOrigin(config)] })) throw new Error('请在随译设置中保存配置，允许访问所选模型服务');
+  const key = SuiyiModels.alignmentCacheIdentity(config, text, parts);
+  const cacheKey = 'a:' + Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))).map(x => x.toString(16).padStart(2, '0')).join('');
+  if (!force) {
+    const cached = await chrome.storage.local.get(cacheKey);
+    if (Array.isArray(cached[cacheKey])) return cached[cacheKey];
+  }
+  if (alignmentPending.has(key)) return alignmentPending.get(key);
+  const job = (async () => {
+    const anchors = await SuiyiModels.align(config, text, parts, fetch, usage => recordUsage(config, usage));
+    const all = await chrome.storage.local.get(null);
+    const keys = Object.keys(all).filter(k => k.startsWith('a:'));
+    if (keys.length >= 500) await chrome.storage.local.remove(keys.slice(0, 100));
+    await chrome.storage.local.set({ [cacheKey]: anchors });
+    return anchors;
+  })();
+  alignmentPending.set(key, job);
+  try { return await job; } finally { alignmentPending.delete(key); }
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -115,13 +161,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       const config = SuiyiModels.normalize(message.config);
       if (!await chrome.permissions.contains({ origins: [SuiyiModels.permissionOrigin(config)] })) throw new Error('尚未允许访问此模型服务');
-      return SuiyiModels.translate(config, 'Hello, welcome to the course.');
+      return SuiyiModels.translate(config, 'Hello, welcome to the course.', fetch, {}, usage => recordUsage(config, usage));
     })().then(text => sendResponse({ text })).catch(error => sendResponse({ error: error.message }));
     return true;
   }
   if (message.type === 'getSettings' && isSupported(sender)) {
     subscribers.add(sender.tab.id);
     publicSettings().then(sendResponse);
+    return true;
+  }
+  if (message.type === 'align') {
+    if (!isSupported(sender)) { sendResponse({ error: '不支持的页面' }); return; }
+    const parts = message.parts;
+    if (typeof message.text !== 'string' || !message.text.trim() || message.text.length > 4000 ||
+      !Array.isArray(parts) || parts.length < 2 || parts.length > 20 ||
+      parts.some(part => typeof part !== 'string' || !part.trim() || part.length > 4000)) {
+      sendResponse({ error: '字幕对齐参数不符合要求' }); return;
+    }
+    alignSubtitles(message.text, parts, message.force === true).then(anchors => sendResponse({ anchors })).catch(error => sendResponse({ error: error.message }));
     return true;
   }
   if (message.type !== 'translate') return;
@@ -133,7 +190,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
   // URL 仅使用可信发送页面的路径，不向模型发送查询参数或页面凭据。
   const context = { title: message.context?.title, course: message.context?.course, path: new URL(sender.url || sender.tab.url).pathname };
-  translate(message.text, context).then(text => sendResponse({ text })).catch(error => sendResponse({ error: error.name === 'TimeoutError' ? '翻译超时，请稍后重试' : error.message, retryable: error.retryable === true }));
+  translate(message.text, context, message.force === true).then(text => sendResponse({ text })).catch(error => sendResponse({ error: error.name === 'TimeoutError' ? '翻译超时，请稍后重试' : error.message, retryable: error.retryable === true }));
   return true;
 });
 chrome.runtime.onMessageExternal?.addListener((request, sender, sendResponse) => {

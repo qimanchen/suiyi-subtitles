@@ -1,5 +1,20 @@
 // 字幕资料的公开数据格式与导出逻辑；可由扩展和本地 AI 工具共同复用。
 globalThis.SuiyiLibraryCore = (() => {
+  const retentionDefaults = { enabled: true, maxVideos: 5000, cleanupBatchPercent: 10 };
+  function normalizeRetention(input = {}) {
+    const config = { ...retentionDefaults, ...input, enabled: input.enabled !== false };
+    for (const [key, min, max] of [['maxVideos', 1, 100000], ['cleanupBatchPercent', 1, 50]]) {
+      if (!Number.isInteger(config[key]) || config[key] < min || config[key] > max) throw new Error(key === 'maxVideos' ? '视频数量上限必须是 1 到 100000 之间的整数' : '删除比例必须是 1 到 50 之间的整数');
+    }
+    return config;
+  }
+  function planCleanup(videos, input = {}) {
+    const config = normalizeRetention(input);
+    if (!config.enabled || videos.length <= config.maxVideos) return { removeIds: [], batchSize: 0 };
+    const batchSize = Math.max(1, Math.floor(config.maxVideos * config.cleanupBatchPercent / 100));
+    const oldest = [...videos].sort((a, b) => a.lastViewedAt - b.lastViewedAt || a.firstViewedAt - b.firstViewedAt || a.id.localeCompare(b.id));
+    return { removeIds: oldest.slice(0, batchSize).map(video => video.id), batchSize };
+  }
   function canonicalUrl(value) {
     const url = new URL(value);
     if (!['https:', 'http:'].includes(url.protocol)) throw new Error('视频地址无效');
@@ -36,10 +51,22 @@ globalThis.SuiyiLibraryCore = (() => {
     const translations = new Map();
     for (const item of [...(previous?.translations || []), ...(incoming?.translations || [])]) {
       if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.end <= item.start || typeof item.text !== 'string') continue;
-      const translation = { start: item.start, end: item.end, text: item.text.slice(0, 10000), sourceText: String(item.sourceText || '').slice(0, 10000), targetLanguage: String(item.targetLanguage || '').slice(0, 40) };
+      const anchors = Array.isArray(item.anchors) ? item.anchors.filter(anchor => typeof anchor === 'string' && anchor.trim()).slice(0, 20).map(anchor => anchor.slice(0, 10000)) : [];
+      const translation = { start: item.start, end: item.end, text: item.text.slice(0, 10000), sourceText: String(item.sourceText || '').slice(0, 10000), targetLanguage: String(item.targetLanguage || '').slice(0, 40), ...(anchors.length ? { anchors } : {}) };
       translations.set(JSON.stringify([translation.start, translation.end, translation.sourceText, translation.targetLanguage]), translation);
     }
     return { language: incoming?.language || previous?.language || 'und', completeness: complete && cues.length ? 'full' : 'partial', cues, translations: [...translations.values()].slice(-20000).sort((a, b) => a.start - b.start), updatedAt: Date.now() };
+  }
+  function translationsForLanguage(translations, targetLanguage) {
+    const bySource = new Map();
+    for (const item of Array.isArray(translations) ? translations : []) {
+      if (item?.targetLanguage !== targetLanguage || typeof item.sourceText !== 'string' || !item.sourceText || typeof item.text !== 'string' || !item.text.trim()) continue;
+      bySource.set(item.sourceText, { text: item.text, ...(Array.isArray(item.anchors) && item.anchors.length ? { anchors: item.anchors } : {}) });
+    }
+    return [...bySource].map(([sourceText, result]) => ({ sourceText, ...result }));
+  }
+  function withoutTranslations(transcript, targetLanguage) {
+    return { ...transcript, translations: (transcript?.translations || []).filter(item => item.targetLanguage !== targetLanguage), updatedAt: Date.now() };
   }
   function timestamp(seconds, separator = '.') {
     const milliseconds = Math.max(0, Math.round(seconds * 1000));
@@ -68,5 +95,5 @@ globalThis.SuiyiLibraryCore = (() => {
     }
     return matches;
   }
-  return { canonicalUrl, normalizeCues, mergeTranscript, timestamp, format, search };
+  return { canonicalUrl, normalizeCues, mergeTranscript, translationsForLanguage, withoutTranslations, retentionDefaults, normalizeRetention, planCleanup, timestamp, format, search };
 })();

@@ -58,12 +58,66 @@ globalThis.SuiyiLibrary = (() => {
     const { id: ignored, ...transcript } = await read('transcripts', id);
     return { video, transcript };
   }
+  async function getByUrl(url) {
+    await writes.catch(() => {});
+    const id = await videoId(SuiyiLibraryCore.canonicalUrl(url));
+    const video = await read('videos', id);
+    if (!video) return null;
+    const transcript = await read('transcripts', id);
+    return { video, transcript };
+  }
+  function clearTranslations(url, targetLanguage) {
+    const job = writes.catch(() => {}).then(async () => {
+      const id = await videoId(SuiyiLibraryCore.canonicalUrl(url));
+      const previous = await read('transcripts', id);
+      if (!previous) return { removed: 0 };
+      const next = SuiyiLibraryCore.withoutTranslations(previous, targetLanguage);
+      const removed = (previous.translations?.length || 0) - next.translations.length;
+      if (!removed) return { removed: 0 };
+      const video = await read('videos', id);
+      const database = await db();
+      await new Promise((resolve, reject) => {
+        const transaction = database.transaction(['videos', 'transcripts'], 'readwrite');
+        transaction.objectStore('transcripts').put({ ...next, id });
+        if (video) transaction.objectStore('videos').put({ ...video, translationCount: next.translations.length });
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(new Error('旧译文清除失败'));
+        transaction.onabort = () => reject(new Error('旧译文清除被中断'));
+      });
+      return { removed };
+    });
+    writes = job;
+    return job;
+  }
   async function exportAll() {
     await writes.catch(() => {});
     const videos = (await read('videos')).sort((a, b) => b.lastViewedAt - a.lastViewedAt);
     const records = [];
     for (const video of videos) records.push(await get(video.id));
     return { schemaVersion: 1, exportedAt: new Date().toISOString(), videos: records };
+  }
+  function cleanup(input = {}) {
+    const job = writes.catch(() => {}).then(async () => {
+      const config = SuiyiLibraryCore.normalizeRetention(input);
+      const videos = await read('videos');
+      const planned = SuiyiLibraryCore.planCleanup(videos, config);
+      if (!planned.removeIds.length) return { removed: 0, batchSize: planned.batchSize, total: videos.length };
+      const ids = planned.removeIds;
+      const database = await db();
+      await new Promise((resolve, reject) => {
+        const transaction = database.transaction(['videos', 'transcripts'], 'readwrite');
+        for (const id of ids) {
+          transaction.objectStore('videos').delete(id);
+          transaction.objectStore('transcripts').delete(id);
+        }
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(new Error('自动清理失败'));
+        transaction.onabort = () => reject(new Error('自动清理被中断'));
+      });
+      return { removed: ids.length, batchSize: planned.batchSize, total: videos.length - ids.length };
+    });
+    writes = job.catch(() => {});
+    return job;
   }
   async function remove(id) {
     await writes.catch(() => {});
@@ -75,5 +129,5 @@ globalThis.SuiyiLibrary = (() => {
       transaction.onerror = () => reject(new Error('删除失败'));
     });
   }
-  return { save, list, get, exportAll, remove };
+  return { save, list, get, getByUrl, clearTranslations, exportAll, cleanup, remove };
 })();

@@ -1,6 +1,7 @@
 随译模型层
 
-models.js 对外暴露 SuiyiModels.translate(config, text) -> Promise<string>。
+models.js 对外暴露 SuiyiModels.translate(config, text, fetcher, context, onUsage) -> Promise<string>。
+onUsage 为可选回调，参数是 { inputTokens, outputTokens }；只有成功解析出服务商 usage 时触发，响应文本被判定为截断或为空之前也会报告，因为该次请求已经产生消耗。
 网站适配在 adapters.js，播放同步在 content.js，权限与缓存调度在 background.js。
 这三层不需要知道厂商的请求格式。
 
@@ -12,14 +13,18 @@ config:
   apiKey          用户自带密钥，仅在可信扩展上下文读取
   useApiKey       false 仅允许用于本机服务
   targetLanguage  Chinese | English | Japanese | Korean | Spanish | French | German
+  enableThinking  未配置按 true 处理；false 表示请求关闭思考
+  thinkingStyle   空值不发送厂商思考参数；type 使用 thinking.type=enabled/disabled
 
 调用过程：配置归一化 -> 主机权限检查 -> 读取独立缓存 -> 构造请求 -> fetch -> 解析文本 -> 写入缓存。
 不使用服务商 SDK，采用标准 HTTPS JSON 请求，不允许请求携带凭据重定向。
 OpenAI 兼容请求使用 system/user messages，不夹带通义专用字段。
+thinkingStyle=type 时在 OpenAI 兼容请求顶层发送 thinking 对象；火山方舟、智谱预设启用该格式，其他厂商只有明确选择后才发送。
 Qwen-MT 的 translation_options 只在 qwen-mt 协议中发送。
 公共主题解析根据标题、课程名和页面路径识别领域，不按网站分支翻译。
 RAG 场景的中文术语通过标准聊天提示词传给通用模型；Qwen-MT 使用原生 domains / terms。
 模型层 translate(config, text, fetcher = fetch, context = {}) 支持传入主题元数据。
+align(config, sourceText, translatedParts, fetcher, onUsage) 返回与译文片段等长的原文锚点数组，供公共字幕层校验并映射显示时间；它不返回或信任模型生成的时间码。Qwen-MT 专用协议不支持该 JSON 对齐调用，内容层直接回退。alignmentCacheIdentity 与翻译缓存隔离，缓存版本单独管理；对齐用量计入总 Token，但 sourceWords 为 0，不进入“每翻译词 Token”的 wordTokens 统计。
 context 只辅助理解，不参与字幕显示；terms 只注入当前字幕涉及的术语，中文词表不用于其他目标语言。
 Claude/Gemini 使用各自原生鉴权与响应解析，不将思考内容当作译文。
 
@@ -29,7 +34,9 @@ Claude/Gemini 使用各自原生鉴权与响应解析，不将思考内容当作
 
 权限：manifest 声明两个支持的网站和默认百炼地址；其他模型接口作为可选权限，在用户保存/测试时按主机申请。
 配置迁移：readConfig 兼容旧版顶层 apiKey/model；保存成功后转换为 providerConfig 与 modelProfiles。
-缓存：协议、地址、模型、目标语言、字幕、主题、术语与提示词版本共同决定，不含密钥。规则变更需递增缓存版本。
+缓存：协议、地址、模型、目标语言、思考设置、字幕、主题、术语与提示词版本共同决定，不含密钥。规则变更需递增缓存版本。
+用量：OpenAI/Qwen 使用 prompt_tokens/completion_tokens，或 input_tokens/output_tokens；Anthropic 将 input_tokens、cache_creation_input_tokens、cache_read_input_tokens 合并为输入；Gemini 使用 usageMetadata，输入取 promptTokenCount，输出优先由 totalTokenCount 减 promptTokenCount 得到（包含思考 Token），缺少 total 时合并 candidatesTokenCount 与 thoughtsTokenCount。
+用量由 background.js 串行写入 chrome.storage.local 的 tokenUsage，usage.js 按接口主机和模型 ID 累计。实际字幕翻译同时累计英文源文单词数；wordTokens 只累计这些含英文单词的请求，平均每词 Token = wordTokens / sourceWords，因此历史 Token 和测试连接不会扭曲平均值。缓存命中不产生模型响应，因此不重复计数；测试连接的 Token 仍计入对应模型总量。该数据不是费用账单，未返回 usage 的兼容服务无法统计。
 
 验证：核心自动测试、设置页与字幕隔离浏览器测试，以及实际安装扩展的端到端测试。当前执行项目 npm test 可查看最新测试数量。
 真实厂商 API 仍需用户提供有效 Key 后使用设置页测试，不宣称所有厂商均已实测。

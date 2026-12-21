@@ -5,13 +5,13 @@
   "version": "0.5.2",
   "description": "插件免费，自带 API Key，自由选择模型。支持 YouTube 与 DeepLearning.AI 视频双语字幕。模型用量由所选服务商计费。",
   "permissions": ["storage"],
-  "host_permissions": ["https://dashscope.aliyuncs.com/*", "https://learn.deeplearning.ai/*", "https://www.youtube.com/*"],
+  "host_permissions": ["https://dashscope.aliyuncs.com/*", "https://learn.deeplearning.ai/*", "https://www.deeplearning.ai/*", "https://www.youtube.com/*"],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
   "externally_connectable": {"matches": ["http://localhost/*", "http://127.0.0.1/*"]},
   "background": {"service_worker": "background.js"},
   "action": {"default_popup": "popup.html", "default_title": "随译 · 自带 Key 的免费双语字幕"},
   "content_scripts": [
     {"matches": ["https://www.youtube.com/*"], "js": ["youtube-bridge.js"], "world": "MAIN", "run_at": "document_start"},
-    {"matches": ["https://www.youtube.com/*", "https://learn.deeplearning.ai/*"], "js": ["captions.js", "youtube.js", "adapters.js", "library-core.js", "panel.js", "content.js"]}
+    {"matches": ["https://www.youtube.com/*", "https://learn.deeplearning.ai/*", "https://www.deeplearning.ai/*"], "js": ["captions.js", "youtube.js", "adapters.js", "library-core.js", "runtime.js", "panel.js", "content.js"]}
   ]
 }

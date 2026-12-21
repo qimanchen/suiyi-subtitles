@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <title>随译</title>
 <style>
-*{box-sizing:border-box}body{width:360px;margin:0;padding:22px;font:13px/1.6 system-ui;background:#f6f8fc;color:#182232}header{display:flex;align-items:center;gap:10px}h1{font-size:28px;margin:0;letter-spacing:2px}.badge{font-size:12px;background:#e1f3e8;color:#187442;padding:2px 8px;border-radius:20px}.tagline{color:#596477;margin:3px 0 16px}label{display:block;margin:10px 0 4px}input,select,button{width:100%;padding:9px;border:1px solid #ccd3df;border-radius:8px;background:white;font:inherit;color:inherit}input:focus,select:focus{outline:2px solid #9ebaff;outline-offset:1px}button{cursor:pointer}button:disabled{opacity:.55;cursor:wait}.primary{background:#245eea;color:white;border-color:#245eea}.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.actions{margin-top:16px}.check{display:flex;align-items:center;gap:7px}.check input{width:auto}small{display:block;font-size:11px;color:#68748a;margin-top:5px}#status{margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere}#destination{overflow-wrap:anywhere}details{margin-top:12px}summary{cursor:pointer;color:#2453a8}footer{margin-top:15px;padding-top:12px;border-top:1px solid #e0e5ee;color:#68748a;font-size:11px}
+*{box-sizing:border-box}body{width:360px;margin:0;padding:22px;font:13px/1.6 system-ui;background:#f6f8fc;color:#182232}header{display:flex;align-items:center;gap:10px}h1{font-size:28px;margin:0;letter-spacing:2px}.badge{font-size:12px;background:#e1f3e8;color:#187442;padding:2px 8px;border-radius:20px}.tagline{color:#596477;margin:3px 0 16px}label{display:block;margin:10px 0 4px}input,select,button{width:100%;padding:9px;border:1px solid #ccd3df;border-radius:8px;background:white;font:inherit;color:inherit}input:focus,select:focus{outline:2px solid #9ebaff;outline-offset:1px}button{cursor:pointer}button:disabled{opacity:.55;cursor:wait}.primary{background:#245eea;color:white;border-color:#245eea}.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.range{display:flex;align-items:center;gap:10px}.range input{flex:1;padding:0}.range output{width:44px;text-align:right;color:#245eea;font-variant-numeric:tabular-nums}.actions{margin-top:16px}.check{display:flex;align-items:center;gap:7px}.check input{width:auto}small{display:block;font-size:11px;color:#68748a;margin-top:5px}#status{margin-top:10px;white-space:pre-wrap;overflow-wrap:anywhere}#destination{overflow-wrap:anywhere}details{margin-top:12px}summary{cursor:pointer;color:#2453a8}footer{margin-top:15px;padding-top:12px;border-top:1px solid #e0e5ee;color:#68748a;font-size:11px}
 </style>
 <header><h1>随译</h1><span class="badge">免费插件</span></header>
 <p class="tagline">自带 Key，自由选模型，视频轻松看懂。</p>
@@ -12,14 +12,25 @@
   <div><label for="enabled">字幕助手</label><select id="enabled"><option value="true">开启</option><option value="false">关闭</option></select></div>
   <div><label for="mode">字幕处理</label><select id="mode"><option value="translate">翻译为双语</option><option value="direct">只显示原字幕</option></select></div>
 </div>
+<label for="subtitleBackgroundOpacity">字幕背景不透明度</label>
+<div class="range"><input id="subtitleBackgroundOpacity" type="range" min="0" max="100" step="1" value="82" aria-describedby="backgroundOpacityHint"><output id="subtitleBackgroundOpacityValue" for="subtitleBackgroundOpacity">82%</output></div>
+<small id="backgroundOpacityHint">0% 为全透明；只调整字幕底色，文字和阴影保持不变。保存后对所有视频网站生效。</small>
 <label for="presetId">模型服务商</label><select id="presetId"></select>
 <label for="apiKey">你的 API Key</label><input id="apiKey" type="password" placeholder="填写所选服务商的密钥" autocomplete="off" spellcheck="false">
 <label for="model">模型 ID</label><input id="model" placeholder="从服务商控制台复制模型 ID" spellcheck="false">
 <label for="targetLanguage">翻译为</label><select id="targetLanguage"><option value="Chinese">中文</option><option value="English">英语</option><option value="Japanese">日语</option><option value="Korean">韩语</option><option value="Spanish">西班牙语</option><option value="French">法语</option><option value="German">德语</option></select>
+<div id="thinkingSetting" hidden>
+  <label class="check"><input id="enableThinking" type="checkbox">开启思考模式</label>
+  <small>关闭后发送 thinking.type=disabled；强制思考的模型不支持关闭，请换用支持非思考模式的模型。</small>
+</div>
 <details id="advanced"><summary>接口设置 / 自定义厂商</summary>
   <label for="protocol">接口协议</label><select id="protocol"><option value="openai">OpenAI 兼容 · Chat Completions</option><option value="anthropic">Anthropic · Messages</option><option value="gemini">Gemini · GenerateContent</option><option value="qwen-mt">通义翻译专用 · Qwen-MT</option></select>
   <label for="baseUrl">API Base URL</label><input id="baseUrl" type="url" placeholder="https://你的服务商/v1" spellcheck="false">
   <small>填写服务商的接口根地址；OpenAI 兼容地址无需加 /chat/completions。</small>
+  <div id="thinkingStyleSetting" hidden>
+    <label for="thinkingStyle">思考参数格式</label>
+    <select id="thinkingStyle"><option value="">不发送思考控制参数</option><option value="type">thinking.type（火山方舟 / 智谱等）</option></select>
+  </div>
   <label class="check"><input id="noKey" type="checkbox">本机服务无需 API Key</label>
 </details>
 <small id="destination"></small>

@@ -22,8 +22,72 @@ globalThis.LightSubtitleAdapters = (() => {
     const captions = query?.state?.data?.captions;
     return Array.isArray(captions) ? SuiyiCaptions.normalize(captions.map(cue => ({ start: cue.startInSeconds, end: cue.endInSeconds, text: cue.text }))) : [];
   }
+  function nextFlightText(document) {
+    const marker = 'self.__next_f.push(';
+    let output = '';
+    for (const script of document.querySelectorAll('script:not([src])')) {
+      const source = script.textContent || '';
+      let offset = 0;
+      while (source.indexOf(marker, offset) >= 0) {
+        const start = source.indexOf('[', source.indexOf(marker, offset) + marker.length);
+        if (start < 0) break;
+        let depth = 0, end = 0, quoted = false, escaped = false;
+        for (let i = start; i < source.length; i++) {
+          const char = source[i];
+          if (quoted) {
+            if (escaped) escaped = false;
+            else if (char === '\\') escaped = true;
+            else if (char === '"') quoted = false;
+          } else if (char === '"') quoted = true;
+          else if (char === '[') depth++;
+          else if (char === ']' && --depth === 0) { end = i + 1; break; }
+        }
+        if (!end) break;
+        try {
+          const value = JSON.parse(source.slice(start, end));
+          if (Array.isArray(value) && typeof value[1] === 'string') output += value[1];
+        } catch { /* Ignore unrelated inline scripts. */ }
+        offset = end;
+      }
+    }
+    return output;
+  }
+  function extractFlightLesson(text, url) {
+    const identity = lessonIdentity(url);
+    if (!identity || !text.includes(`"slug":"${identity.course}"`)) return [];
+    const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const lesson = new RegExp(`"slug":"${escape(identity.lesson)}","name":"(?:\\\\.|[^"\\\\])*","type":"video","videoId":(\\d+)`).exec(text);
+    if (!lesson) return [];
+    const queryKey = `"queryKey":[["video","captionById"],{"input":{"videoId":${lesson[1]}}`;
+    let offset = 0;
+    while ((offset = text.indexOf(queryKey, offset)) >= 0) {
+      const marker = text.lastIndexOf('"captions":', offset);
+      const start = marker < 0 ? -1 : text.indexOf('[', marker + 11);
+      if (start >= 0) {
+        let depth = 0, end = 0, quoted = false, escaped = false;
+        for (let i = start; i < text.length; i++) {
+          const char = text[i];
+          if (quoted) {
+            if (escaped) escaped = false;
+            else if (char === '\\') escaped = true;
+            else if (char === '"') quoted = false;
+          } else if (char === '"') quoted = true;
+          else if (char === '[') depth++;
+          else if (char === ']' && --depth === 0) { end = i + 1; break; }
+        }
+        if (end > start && end < offset && offset - end < 20000) {
+          try {
+            const captions = JSON.parse(text.slice(start, end));
+            return SuiyiCaptions.normalize(captions.map(cue => ({ start: cue.startInSeconds, end: cue.endInSeconds, text: cue.text })));
+          } catch { return []; }
+        }
+      }
+      offset += queryKey.length;
+    }
+    return [];
+  }
   register({
-    id: 'deeplearning', matches: location => location.hostname === 'learn.deeplearning.ai',
+    id: 'deeplearning', matches: location => ['learn.deeplearning.ai', 'www.deeplearning.ai'].includes(location.hostname),
     fullTranscript: true,
     language: 'en',
     metadata(document) {
@@ -37,7 +101,10 @@ globalThis.LightSubtitleAdapters = (() => {
     container: video => video.closest('.lesson-video-player'),
     async load({ document, url, signal, fetchPage }) {
       const extract = doc => {
-        try { return extractLesson(JSON.parse(doc.querySelector('#__NEXT_DATA__')?.textContent || 'null'), url); } catch { return []; }
+        try {
+          const legacy = extractLesson(JSON.parse(doc.querySelector('#__NEXT_DATA__')?.textContent || 'null'), url);
+          return legacy.length ? legacy : extractFlightLesson(nextFlightText(doc), url);
+        } catch { return []; }
       };
       const initial = extract(document);
       if (initial.length) return initial;
@@ -84,7 +151,7 @@ globalThis.LightSubtitleAdapters = (() => {
       return {
         window, hasTimeline: data.raw.length > 0,
         text: window?.text || live(video),
-        displayText: SuiyiCaptions.textAt(data.raw, time) || live(video),
+        displayText: SuiyiCaptions.displayOriginal(data.raw, data.sentences, time) || live(video),
         upcoming: data.sentences.filter(cue => cue.end > time && cue.start <= time + 30).slice(0, 5).map(cue => cue.text)
       };
     }
@@ -133,5 +200,5 @@ globalThis.LightSubtitleAdapters = (() => {
       supported() { return profile.supports ? profile.supports(location) : true; }
     };
   }
-  return { create, register, extractLesson, nativeCaption, captionAt: SuiyiCaptions.textAt, groupSentences: SuiyiCaptions.groupSentences };
+  return { create, register, extractLesson, extractFlightLesson, nextFlightText, nativeCaption, captionAt: SuiyiCaptions.textAt, groupSentences: SuiyiCaptions.groupSentences };
 })();
