@@ -1,5 +1,5 @@
 importScripts('models.js', 'usage.js', 'library-core.js', 'library-store.js', 'library-api.js');
-const pending = new Map();
+const pending = new Map(), alignmentPending = new Map();
 let usageWrites = Promise.resolve();
 const subscribers = new Set();
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
@@ -95,6 +95,28 @@ async function translate(text, context = {}, force = false) {
   try { return await job; } finally { pending.delete(key); }
 }
 
+async function alignSubtitles(text, parts, force = false) {
+  const config = SuiyiModels.normalize(SuiyiModels.readConfig(await chrome.storage.local.get(['providerConfig', 'apiKey', 'model'])));
+  if (!await chrome.permissions.contains({ origins: [SuiyiModels.permissionOrigin(config)] })) throw new Error('请在随译设置中保存配置，允许访问所选模型服务');
+  const key = SuiyiModels.alignmentCacheIdentity(config, text, parts);
+  const cacheKey = 'a:' + Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))).map(x => x.toString(16).padStart(2, '0')).join('');
+  if (!force) {
+    const cached = await chrome.storage.local.get(cacheKey);
+    if (Array.isArray(cached[cacheKey])) return cached[cacheKey];
+  }
+  if (alignmentPending.has(key)) return alignmentPending.get(key);
+  const job = (async () => {
+    const anchors = await SuiyiModels.align(config, text, parts, fetch, usage => recordUsage(config, usage));
+    const all = await chrome.storage.local.get(null);
+    const keys = Object.keys(all).filter(k => k.startsWith('a:'));
+    if (keys.length >= 500) await chrome.storage.local.remove(keys.slice(0, 100));
+    await chrome.storage.local.set({ [cacheKey]: anchors });
+    return anchors;
+  })();
+  alignmentPending.set(key, job);
+  try { return await job; } finally { alignmentPending.delete(key); }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'setEnabled' && isSupported(sender)) {
     chrome.storage.local.set({ enabled: message.enabled === true }).then(() => sendResponse({ ok: true }));
@@ -146,6 +168,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === 'getSettings' && isSupported(sender)) {
     subscribers.add(sender.tab.id);
     publicSettings().then(sendResponse);
+    return true;
+  }
+  if (message.type === 'align') {
+    if (!isSupported(sender)) { sendResponse({ error: '不支持的页面' }); return; }
+    const parts = message.parts;
+    if (typeof message.text !== 'string' || !message.text.trim() || message.text.length > 4000 ||
+      !Array.isArray(parts) || parts.length < 2 || parts.length > 20 ||
+      parts.some(part => typeof part !== 'string' || !part.trim() || part.length > 4000)) {
+      sendResponse({ error: '字幕对齐参数不符合要求' }); return;
+    }
+    alignSubtitles(message.text, parts, message.force === true).then(anchors => sendResponse({ anchors })).catch(error => sendResponse({ error: error.message }));
     return true;
   }
   if (message.type !== 'translate') return;

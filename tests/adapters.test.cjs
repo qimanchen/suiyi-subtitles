@@ -74,8 +74,9 @@ test('translation context is split into short timed display units instead of a p
   assert.ok(chunks.every(chunk => chunk.length <= 38));
   assert.equal(core.displayTranslation(text, { start: 0, end: 12 }, 0), chunks[0]);
   const last = core.displayTranslation(text, { start: 0, end: 12 }, 11.99);
-  assert.match(last, /研究人员也在探索新的应用/);
+  assert.equal(last, chunks.at(-1));
   assert.match(last, /例如教育和医疗。$/);
+  assert.doesNotMatch(last, /研究人员也在探索新的应用/);
   assert.doesNotMatch(last, /并帮助员工查询内部政策/);
   assert.notEqual(core.displayTranslation(text, { start: 0, end: 12 }, 0), text);
 });
@@ -103,7 +104,7 @@ test('original subtitles overlap only short or connected endings and trim the re
   assert.match(shown, /end\.$/);
   assert.ok(shown.length < 100);
 });
-test('translation chunks keep parentheticals intact and retain only the previous timed chunk', () => {
+test('translation chunks keep parentheticals intact without repeating the previous chunk', () => {
   const core = context.SuiyiCaptions;
   const text = '在构建了像这样的用于响应客户订单查询的智能体工作流（agentic workflow）之后，事实证明，很难提前预知哪些环节可能会出错。';
   const chunks = core.splitTranslation(text);
@@ -114,9 +115,41 @@ test('translation chunks keep parentheticals intact and retain only the previous
   const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   const secondTime = 37 + 11 * chunks[0].length / total + .01;
   const shown = core.displayTranslation(text, { start: 37, end: 48 }, secondTime);
-  assert.ok(shown.includes(chunks[0]) && shown.includes(chunks[1]));
+  assert.equal(shown, chunks[1]);
   const last = core.displayTranslation(text, { start: 37, end: 48 }, 47.99);
   assert.equal(last, chunks.at(-1));
+});
+test('short or connected translation fragments never repeat the previous clause', () => {
+  const core = context.SuiyiCaptions;
+  const text = '我们称之为错误分析，即逐一查看每个步骤的中间输出，以发现改进机会。';
+  const chunks = core.splitTranslation(text);
+  assert.deepEqual(Array.from(chunks), ['我们称之为错误分析，即逐一查看每个步骤的中间输出，', '以发现改进机会。']);
+  assert.equal(core.displayTranslation(text, { start: 310, end: 317 }, 316.15), '以发现改进机会。');
+  const connector = '如果已经完成了初稿并核对了所有实验数据，那么接下来需要检查最终结果。';
+  const connectorChunks = core.splitTranslation(connector);
+  assert.ok(connectorChunks.length >= 2);
+  const shown = core.displayTranslation(connector, { start: 0, end: 10 }, 9.99);
+  assert.equal(shown, connectorChunks.at(-1));
+});
+test('source anchors time translated chunks without trusting model timestamps', () => {
+  const core = context.SuiyiCaptions;
+  const source = 'After building an agentic workflow like this one for responding to customer order inquiries, it turns out that it is difficult to know what could go wrong.';
+  const translation = '在构建了像这样的用于响应客户订单查询的智能体工作流（agentic workflow）之后，事实证明，很难提前预知哪些环节可能会出错。';
+  const window = { start: 37, end: 48, text: source };
+  const chunks = core.splitTranslation(translation);
+  assert.equal(chunks.length, 3);
+  const anchors = [
+    'After building an agentic workflow like this one',
+    'for responding to customer order inquiries,',
+    'it turns out that it is difficult to know what could go wrong.'
+  ];
+  const ranges = core.alignmentRanges(translation, window, anchors);
+  assert.equal(ranges.length, 3);
+  assert.ok(ranges[1].end > 42 && ranges[1].end < 44);
+  assert.equal(core.displayTranslation(translation, window, ranges[1].end + .01, anchors), chunks[2]);
+  assert.equal(core.alignmentRanges(translation, window, [...anchors].reverse()), null);
+  assert.equal(core.alignmentRanges(translation, window, anchors.slice(0, 2)), null);
+  assert.equal(core.alignmentRanges(translation, window, [anchors[0], anchors[1], anchors[2].slice(0, 20)]), null);
 });
 test('a standard video on a new site reuses sentence grouping and lookahead without an adapter', async () => {
   const raw = [{ startTime: 0, endTime: 3, text: 'We can focus the power of' }, { startTime: 3, endTime: 6, text: 'models on this task.' }];

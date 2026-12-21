@@ -131,6 +131,23 @@ test('successful translation reports provider usage once for billing aggregation
   assert.deepEqual(plain(reported), { inputTokens: 11, outputTokens: 7 });
 });
 
+test('source anchor alignment validates numbered JSON and uses the same model protocol', async () => {
+  const anchors = ['First source clause,', 'second source clause.'];
+  let requestBody;
+  const result = await models.align(base, 'First source clause, second source clause.', ['第一段', '第二段'], async (url, options) => {
+    requestBody = JSON.parse(options.body);
+    return { ok: true, json: async () => ({ choices: [{ message: { content: '```json\n' + JSON.stringify({ anchors: anchors.map(source_part => ({ source_part })) }) + '\n```' } }] }) };
+  });
+  assert.deepEqual(plain(result), anchors);
+  assert.match(requestBody.messages[0].content, /VERBATIM/);
+  assert.match(requestBody.messages[1].content, /First source clause/);
+  assert.deepEqual(plain(models.parseAlignmentResponse(JSON.stringify({ anchors: [{ source_part_1: 'A', source_part_2: 'B' }] }), 2)), ['A', 'B']);
+  assert.throws(() => models.parseAlignmentResponse(JSON.stringify({ anchors: [{ source_part: 'A' }] }), 2), /片段数量/);
+  assert.throws(() => models.parseAlignmentResponse('not json', 2));
+  assert.notEqual(models.alignmentCacheIdentity(base, 'source', ['A', 'B']), models.alignmentCacheIdentity(base, 'source', ['A', 'C']));
+  await assert.rejects(models.align({ ...base, protocol: 'qwen-mt' }, 'source', ['A', 'B'], async () => { throw new Error('must not fetch'); }), /专用接口/);
+});
+
 test('transient model failures are retryable but invalid configuration is not', async () => {
   for (const status of [401, 403, 404, 408, 429, 500, 503]) {
     await assert.rejects(models.translate(base, 'Hello', async () => ({ ok: false, status })), error => error.retryable === ([408, 429, 500, 503].includes(status)));

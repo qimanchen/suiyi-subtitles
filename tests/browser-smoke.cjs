@@ -39,6 +39,12 @@ const url = 'https://learn.deeplearning.ai/courses/retrieval-augmented-generatio
             window.savedPosition = message.position;
             return { ok: true };
           }
+          if (message.type === 'align') {
+            window.alignRequests = (window.alignRequests || 0) + 1;
+            const words = message.text.split(' '), count = message.parts.length;
+            const anchors = message.parts.map((_, index) => words.slice(Math.floor(index * words.length / count), Math.floor((index + 1) * words.length / count)).join(' '));
+            return { anchors };
+          }
           window.requests.push(message.text);
           if (window.translationDelay) await new Promise(resolve => setTimeout(resolve, window.translationDelay));
           if (window.longTranslation) return { text: window.longTranslation };
@@ -120,6 +126,7 @@ const url = 'https://learn.deeplearning.ai/courses/retrieval-augmented-generatio
       window.settingsListener({ type: 'settings', settings: { enabled: true, mode: 'translate', testRevision: 'long-response' } });
     });
     await target.filter({ hasText: '大型企业' }).waitFor();
+    await page.waitForFunction(() => window.alignRequests === 1);
     assert.ok((await target.textContent()).length <= 38);
     assert.ok((await target.boundingBox()).height <= 90);
     failNextLessonFetch = true;

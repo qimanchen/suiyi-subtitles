@@ -27,6 +27,7 @@ function setup(options = {}) {
     fetch: async (url, requestOptions) => {
       requests++;
       calls.push({ url, headers: requestOptions.headers, body: JSON.parse(requestOptions.body) });
+      if (options.fetch) return options.fetch(url, requestOptions);
       return { ok: true, json: async () => ({ choices: [{ message: { content: '你好' } }], ...(options.usage ? { usage: options.usage } : {}) }) };
     }
   };
@@ -77,6 +78,21 @@ test('forced translation bypasses the cached result and refreshes it', async () 
   await app.send({ type: 'translate', text: 'Hello', force: true });
   assert.equal(app.count(), 2);
   await app.send({ type: 'translate', text: 'Hello' });
+  assert.equal(app.count(), 2);
+});
+
+test('source anchor alignment is cached independently and forced requests bypass it', async () => {
+  const app = setup({
+    stored: { providerConfig: { protocol: 'openai', baseUrl: 'https://vendor.example/v1', apiKey: 'test-secret', model: 'align-model', targetLanguage: 'Chinese' } },
+    fetch: async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({ anchors: [{ source_part: 'First,' }, { source_part: 'second.' }] }) } }] }) })
+  });
+  const message = { type: 'align', text: 'First, second.', parts: ['一', '二'] };
+  assert.deepEqual([...(await app.send(message)).anchors], ['First,', 'second.']);
+  assert.deepEqual([...(await app.send(message)).anchors], ['First,', 'second.']);
+  assert.equal(app.count(), 1);
+  await app.send({ ...message, force: true });
+  assert.equal(app.count(), 2);
+  assert.ok((await app.send({ ...message, parts: ['only one'] })).error);
   assert.equal(app.count(), 2);
 });
 

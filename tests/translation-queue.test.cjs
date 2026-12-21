@@ -9,6 +9,10 @@ function setup(options = {}) {
   const settings = { targetLanguage: 'Chinese' }, location = { href: 'https://video.example/watch?v=1' };
   const context = {
     Date: { now: () => now }, adapter: { metadata: () => ({}) }, recordVideo() {}, settings, location, clear() {},
+    SuiyiCaptions: {
+      splitTranslation: text => text.split('|'),
+      alignmentRanges: (text, window, anchors) => Array.isArray(anchors) && anchors.length === text.split('|').length ? [{}] : null
+    },
     chrome: { runtime: { sendMessage: message => {
       if (message.type === 'library') {
         libraryCalls.push(message);
@@ -19,7 +23,7 @@ function setup(options = {}) {
   };
   const script = source.match(/  const newSession = .*;/)[0] + '\nlet session = newSession();\n' +
     source.slice(source.indexOf('  function prepareRestore()'), source.indexOf('  function poll()')) +
-    '\nglobalThis.api = { schedule, prefetch, prepareRestore, retranslateVideo, pump: () => pump(session), state: () => session, reset: (force = false) => { session = newSession(force); } };';
+    '\nglobalThis.api = { schedule, prefetch, prepareRestore, retranslateVideo, ensureAlignment, pump: () => pump(session), state: () => session, reset: (force = false) => { session = newSession(force); } };';
   vm.createContext(context);
   vm.runInContext(fs.readFileSync('extension/runtime.js', 'utf8'), context);
   vm.runInContext('globalThis.extension = SuiyiRuntime.connect(); globalThis.sendMessage = extension.sendMessage;', context);
@@ -80,6 +84,28 @@ test('retranslation clears stored translations and marks later requests as force
   assert.equal(app.state().force, true);
   app.schedule('current', true);
   assert.equal(app.calls[0].force, true);
+});
+
+test('long translations request source anchors once and reject incomplete alignment', async () => {
+  const app = setup();
+  const result = { text: 'first|second' };
+  const frame = { window: { text: 'source', start: 0, end: 10 } };
+  app.ensureAlignment('source', result, frame);
+  assert.equal(app.calls.length, 1);
+  assert.equal(app.calls[0].type, 'align');
+  assert.deepEqual(app.calls[0].parts, ['first', 'second']);
+  await app.settle(0, { anchors: ['A', 'B'] });
+  assert.deepEqual(result.anchors, ['A', 'B']);
+  app.ensureAlignment('source', result, frame);
+  assert.equal(app.calls.length, 1);
+
+  const rejected = setup();
+  const failed = { text: 'first|second' };
+  rejected.ensureAlignment('source', failed, frame);
+  await rejected.settle(0, { anchors: ['only one'] });
+  assert.equal(failed.alignmentUnavailable, true);
+  rejected.ensureAlignment('source', failed, frame);
+  assert.equal(rejected.calls.length, 1);
 });
 
 test('timeline gaps prefetch upcoming subtitles without a current subtitle', async () => {

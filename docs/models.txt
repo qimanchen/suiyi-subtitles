@@ -24,6 +24,7 @@ Qwen-MT 的 translation_options 只在 qwen-mt 协议中发送。
 公共主题解析根据标题、课程名和页面路径识别领域，不按网站分支翻译。
 RAG 场景的中文术语通过标准聊天提示词传给通用模型；Qwen-MT 使用原生 domains / terms。
 模型层 translate(config, text, fetcher = fetch, context = {}) 支持传入主题元数据。
+align(config, sourceText, translatedParts, fetcher, onUsage) 返回与译文片段等长的原文锚点数组，供公共字幕层校验并映射显示时间；它不返回或信任模型生成的时间码。Qwen-MT 专用协议不支持该 JSON 对齐调用，内容层直接回退。alignmentCacheIdentity 与翻译缓存隔离，缓存版本单独管理；对齐用量计入总 Token，但 sourceWords 为 0，不进入“每翻译词 Token”的 wordTokens 统计。
 context 只辅助理解，不参与字幕显示；terms 只注入当前字幕涉及的术语，中文词表不用于其他目标语言。
 Claude/Gemini 使用各自原生鉴权与响应解析，不将思考内容当作译文。
 

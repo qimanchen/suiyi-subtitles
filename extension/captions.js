@@ -120,22 +120,49 @@ globalThis.SuiyiCaptions = (() => {
       return result + space + part;
     }, '');
   }
-  function displayTranslation(text, window, time) {
+  function alignedRanges(parts, window, anchors) {
+    const source = typeof window?.text === 'string' ? window.text : '';
+    if (parts.length < 2 || !source || !Array.isArray(anchors) || anchors.length !== parts.length) return null;
+    let cursor = 0;
+    const positions = [];
+    for (const anchor of anchors) {
+      if (typeof anchor !== 'string' || !anchor.trim()) return null;
+      const found = source.indexOf(anchor, cursor);
+      if (found < 0 || source.slice(cursor, found).trim()) return null;
+      positions.push([found, found + anchor.length]);
+      cursor = found + anchor.length;
+    }
+    if (source.slice(cursor).trim()) return null;
+    const duration = window.end - window.start;
+    return parts.map((text, index) => ({
+      text,
+      start: window.start + duration * positions[index][0] / source.length,
+      end: window.start + duration * positions[index][1] / source.length
+    }));
+  }
+  function alignmentRanges(text, window, anchors) {
+    return alignedRanges(splitTranslation(text), window, anchors);
+  }
+  function displayTranslation(text, window, time, anchors) {
     if (!window || !(window.end > window.start)) return text;
     const parts = splitTranslation(text);
     if (parts.length < 2) return text;
-    const progress = Math.max(0, Math.min(.999999, (time - window.start) / (window.end - window.start)));
-    const total = parts.reduce((sum, part) => sum + part.length, 0);
-    let used = 0, index = parts.length - 1;
-    for (let i = 0; i < parts.length; i++) {
-      used += parts[i].length;
-      if (used / total > progress) { index = i; break; }
+    const aligned = alignedRanges(parts, window, anchors);
+    let index;
+    if (aligned) {
+      index = aligned.findIndex(part => time < part.end);
+      if (index < 0) index = parts.length - 1;
+    } else {
+      const progress = Math.max(0, Math.min(.999999, (time - window.start) / (window.end - window.start)));
+      const total = parts.reduce((sum, part) => sum + part.length, 0);
+      let used = 0;
+      index = parts.length - 1;
+      for (let i = 0; i < parts.length; i++) {
+        used += parts[i].length;
+        if (used / total > progress) { index = i; break; }
+      }
     }
-    const cjk = cjkPattern.test(text), current = parts[index];
-    if (!index || !needsPreviousContext(current, cjk)) return current;
-    const previous = tailContext(parts[index - 1], cjk ? 32 : 48);
-    if (!previous || previous.length + current.length > (cjk ? 76 : 180)) return current;
-    return joinDisplayParts([previous, current], cjk);
+    return parts[index];
   }
-  return { normalize, groupSentences, at, textAt, displayOriginal, splitTranslation, displayTranslation };
+  return { normalize, groupSentences, at, textAt, displayOriginal, splitTranslation, alignmentRanges, displayTranslation };
 })();

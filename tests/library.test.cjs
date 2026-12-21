@@ -35,6 +35,12 @@ test('saved translations restore by exact source text and target language', () =
   ]);
   assert.deepEqual(JSON.parse(JSON.stringify(core.translationsForLanguage(translations, 'Korean'))), []);
 });
+test('saved translations preserve source anchors for timeline alignment', () => {
+  const anchors = ['A searchable', 'subtitle.'];
+  const transcript = core.mergeTranscript(null, { cues, translations: [{ start: 0, end: 3, text: '一条可搜索的字幕。', sourceText: cues[0].text, targetLanguage: 'Chinese', anchors }] });
+  assert.deepEqual(transcript.translations[0].anchors, anchors);
+  assert.deepEqual(core.translationsForLanguage(transcript.translations, 'Chinese')[0].anchors, anchors);
+});
 test('retranslation clears only the selected target language without changing source cues', () => {
   const transcript = { cues, translations: [
     { sourceText: cues[0].text, text: '你好', targetLanguage: 'Chinese' },

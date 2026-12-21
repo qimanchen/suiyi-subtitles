@@ -1,16 +1,19 @@
 (() => {
   let settings = { enabled: false, mode: 'translate' };
   let last = '', timer, lastUrl = location.href, loadedUrl = '', boundVideo, connectionError = '';
-  const newSession = (force = false) => ({ queue: [], pending: new Set(), results: new Map(), saved: new Map(), active: 0, current: null, inFlight: new Set(), force, restoreReady: true, restoreKey: '' });
+  const newSession = (force = false) => ({ queue: [], pending: new Set(), results: new Map(), saved: new Map(), aligning: new Set(), active: 0, current: null, inFlight: new Set(), force, restoreReady: true, restoreKey: '' });
   let session = newSession();
   let settingsReady = false, watchedUrl = '', lastRecordedAt = 0, lastTranscriptSignature = '';
   let settingsTimer, pollTimer, loadAttempts = 0, lastLoadAt = 0;
   function currentRecord() {
     const video = adapter.video(), metadata = adapter.metadata();
     const source = video ? adapter.transcript(video) : { cues: [], sentences: [], completeness: 'partial', language: 'und' };
-    const translations = source.sentences.map(cue => ({ cue, text: session.results.get(cue.text)?.text || session.saved.get(cue.text)?.text }))
+    const translations = source.sentences.map(cue => {
+      const result = session.results.get(cue.text) || session.saved.get(cue.text);
+      return { cue, text: result?.text, anchors: result?.anchors };
+    })
       .filter(item => item.text)
-      .map(({ cue, text }) => ({ ...cue, sourceText: cue.text, text, targetLanguage: settings.targetLanguage || 'Chinese' }));
+      .map(({ cue, text, anchors }) => ({ ...cue, sourceText: cue.text, text, ...(anchors ? { anchors } : {}), targetLanguage: settings.targetLanguage || 'Chinese' }));
     return { video: { ...metadata, position: video?.currentTime || 0, duration: Number.isFinite(video?.duration) ? video.duration : 0 }, transcript: { language: source.language, completeness: source.completeness, cues: source.cues, translations } };
   }
   async function recordVideo(force = false) {
@@ -196,7 +199,7 @@
       if (context !== session || response?.error) return;
       for (const item of response.result?.translations || []) {
         if (typeof item.sourceText !== 'string' || typeof item.text !== 'string' || !item.text) continue;
-        if (!context.results.has(item.sourceText) && !context.saved.has(item.sourceText)) context.saved.set(item.sourceText, { text: item.text });
+        if (!context.results.has(item.sourceText) && !context.saved.has(item.sourceText)) context.saved.set(item.sourceText, { text: item.text, ...(Array.isArray(item.anchors) ? { anchors: item.anchors } : {}) });
       }
     }).catch(() => {}).finally(() => {
       if (context !== session) return;
@@ -250,6 +253,31 @@
     if (priority) session.queue.unshift(text); else session.queue.push(text);
     pump(session);
   }
+  function ensureAlignment(text, result, frame) {
+    if (!result?.text || result.alignmentUnavailable || session.aligning.has(text)) return;
+    const parts = SuiyiCaptions.splitTranslation(result.text);
+    if (parts.length < 2 || frame.window?.text !== text) return;
+    if (result.anchors) {
+      if (SuiyiCaptions.alignmentRanges(result.text, frame.window, result.anchors)) return;
+      delete result.anchors;
+    }
+    const context = session;
+    session.aligning.add(text);
+    sendMessage({ type: 'align', text, parts, force: context.force === true }).then(response => {
+      if (context !== session || response?.extensionInvalidated || !Array.isArray(response?.anchors)) {
+        if (context === session && !response?.extensionInvalidated) result.alignmentUnavailable = true;
+        return;
+      }
+      if (!SuiyiCaptions.alignmentRanges(result.text, frame.window, response.anchors)) {
+        result.alignmentUnavailable = true;
+        return;
+      }
+      result.anchors = response.anchors;
+      recordVideo(true);
+    }).catch(() => {
+      if (context === session) result.alignmentUnavailable = true;
+    }).finally(() => context.aligning.delete(text));
+  }
   function prefetch(frame) {
     if (!frame.hasTimeline) return;
     session.current = frame.text || null;
@@ -299,9 +327,10 @@
       schedule(text, true);
     }
     last = text;
-    const result = session.results.get(text) || session.saved.get(text);
+    const currentResult = session.results.get(text), result = currentResult || session.saved.get(text);
+    if (currentResult?.text) ensureAlignment(text, currentResult, frame);
     target.className = result?.text ? 'target' : 'target status';
-    target.textContent = result?.text ? SuiyiCaptions.displayTranslation(result.text, frame.window, video.currentTime) : !session.restoreReady ? '正在读取本地译文…' : result?.error || '翻译中…';
+    target.textContent = result?.text ? SuiyiCaptions.displayTranslation(result.text, frame.window, video.currentTime, result.anchors) : !session.restoreReady ? '正在读取本地译文…' : result?.error || '翻译中…';
     if (result?.error) statusButton.textContent = result.retryable && result.attempts < 3 ? '随译 · 请求失败，稍后自动重试' : '随译 · 翻译失败，点此设置';
     report(result?.error ? 'error' : result?.text ? 'translated' : 'translating');
   }

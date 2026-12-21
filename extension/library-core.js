@@ -51,7 +51,8 @@ globalThis.SuiyiLibraryCore = (() => {
     const translations = new Map();
     for (const item of [...(previous?.translations || []), ...(incoming?.translations || [])]) {
       if (!Number.isFinite(item.start) || !Number.isFinite(item.end) || item.end <= item.start || typeof item.text !== 'string') continue;
-      const translation = { start: item.start, end: item.end, text: item.text.slice(0, 10000), sourceText: String(item.sourceText || '').slice(0, 10000), targetLanguage: String(item.targetLanguage || '').slice(0, 40) };
+      const anchors = Array.isArray(item.anchors) ? item.anchors.filter(anchor => typeof anchor === 'string' && anchor.trim()).slice(0, 20).map(anchor => anchor.slice(0, 10000)) : [];
+      const translation = { start: item.start, end: item.end, text: item.text.slice(0, 10000), sourceText: String(item.sourceText || '').slice(0, 10000), targetLanguage: String(item.targetLanguage || '').slice(0, 40), ...(anchors.length ? { anchors } : {}) };
       translations.set(JSON.stringify([translation.start, translation.end, translation.sourceText, translation.targetLanguage]), translation);
     }
     return { language: incoming?.language || previous?.language || 'und', completeness: complete && cues.length ? 'full' : 'partial', cues, translations: [...translations.values()].slice(-20000).sort((a, b) => a.start - b.start), updatedAt: Date.now() };
@@ -60,9 +61,9 @@ globalThis.SuiyiLibraryCore = (() => {
     const bySource = new Map();
     for (const item of Array.isArray(translations) ? translations : []) {
       if (item?.targetLanguage !== targetLanguage || typeof item.sourceText !== 'string' || !item.sourceText || typeof item.text !== 'string' || !item.text.trim()) continue;
-      bySource.set(item.sourceText, item.text);
+      bySource.set(item.sourceText, { text: item.text, ...(Array.isArray(item.anchors) && item.anchors.length ? { anchors: item.anchors } : {}) });
     }
-    return [...bySource].map(([sourceText, text]) => ({ sourceText, text }));
+    return [...bySource].map(([sourceText, result]) => ({ sourceText, ...result }));
   }
   function withoutTranslations(transcript, targetLanguage) {
     return { ...transcript, translations: (transcript?.translations || []).filter(item => item.targetLanguage !== targetLanguage), updatedAt: Date.now() };
