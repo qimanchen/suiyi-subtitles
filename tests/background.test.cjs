@@ -69,6 +69,17 @@ test('actual model calls accumulate token usage without counting cache hits twic
   assert.equal(app.count(), 2);
 });
 
+test('forced translation bypasses the cached result and refreshes it', async () => {
+  const app = setup();
+  await app.send({ type: 'translate', text: 'Hello' });
+  await app.send({ type: 'translate', text: 'Hello' });
+  assert.equal(app.count(), 1);
+  await app.send({ type: 'translate', text: 'Hello', force: true });
+  assert.equal(app.count(), 2);
+  await app.send({ type: 'translate', text: 'Hello' });
+  assert.equal(app.count(), 2);
+});
+
 test('different endpoint and target language have independent caches', async () => {
   const app = setup();
   await app.send({ type: 'translate', text: 'Hello' });

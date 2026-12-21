@@ -34,6 +34,15 @@ globalThis.SuiyiLibraryApi = (() => {
     cleanupTask = job.catch(() => {});
     return job;
   }
+  function videoUrlFromSender(value, sender) {
+    const url = new URL(value), origin = new URL(sender.url || sender.tab.url);
+    if (url.origin !== origin.origin) throw new Error('视频地址与页面不匹配');
+    return url.href;
+  }
+  function translationLanguage(value) {
+    if (typeof value !== 'string' || !value || value.length > 40) throw new Error('目标语言无效');
+    return value;
+  }
   async function handle(message, sender) {
     if (!trustedPage(sender) && !isSupported(sender)) throw new Error('不支持的调用来源');
     const { action } = message;
@@ -41,11 +50,19 @@ globalThis.SuiyiLibraryApi = (() => {
       if (!isSupported(sender)) throw new Error('只允许视频页面记录播放');
       const { historyEnabled = true } = await chrome.storage.local.get('historyEnabled');
       if (!historyEnabled) return { skipped: true };
-      const url = new URL(message.snapshot?.url), origin = new URL(sender.url || sender.tab.url);
-      if (url.origin !== origin.origin) throw new Error('视频地址与页面不匹配');
+      videoUrlFromSender(message.snapshot?.url, sender);
       const saved = await SuiyiLibrary.save(message.snapshot);
       await checkCleanup(false).catch(() => {});
       return saved;
+    }
+    if (action === 'translations' || action === 'clearTranslations') {
+      if (!isSupported(sender)) throw new Error('只允许视频页面操作本视频译文');
+      const url = videoUrlFromSender(message.url, sender), targetLanguage = translationLanguage(message.targetLanguage);
+      if (action === 'translations') {
+        const record = await SuiyiLibrary.getByUrl(url);
+        return { translations: SuiyiLibraryCore.translationsForLanguage(record?.transcript?.translations, targetLanguage) };
+      }
+      return SuiyiLibrary.clearTranslations(url, targetLanguage);
     }
     if (action === 'list') return SuiyiLibrary.list(message.options);
     if (action === 'get') return SuiyiLibrary.get(message.id);

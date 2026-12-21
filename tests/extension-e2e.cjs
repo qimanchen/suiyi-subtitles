@@ -19,7 +19,7 @@ const courseUrl = 'https://learn.deeplearning.ai/courses/retrieval-augmented-gen
     await page.goto(courseUrl);
     await page.locator('[data-suiyi-status]').waitFor({ timeout: 10000 });
     // 功能按钮应打开页内弹窗，而不是跳转离开视频。
-    const pageDevtools = await context.newCDPSession(page);
+    let pageDevtools = await context.newCDPSession(page);
     async function clickShadowButton(hostSelector, label) {
       const { root } = await pageDevtools.send('DOM.getDocument', { depth: -1, pierce: true });
       const all = [];
@@ -80,8 +80,50 @@ const courseUrl = 'https://learn.deeplearning.ai/courses/retrieval-augmented-gen
     }
     assert.equal(videos?.length, 1);
     assert.equal(videos[0].completeness, 'full');
-    const record = await popup.evaluate(id => chrome.runtime.sendMessage({ type: 'library', action: 'get', id }), videos[0].id);
+    let record;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      record = await popup.evaluate(id => chrome.runtime.sendMessage({ type: 'library', action: 'get', id }), videos[0].id);
+      if (record.result.transcript.translations.length >= 2) break;
+      await page.waitForTimeout(200);
+    }
     assert.equal(record.result.transcript.cues.length, 3);
+    assert.equal(record.result.transcript.translations.length >= 2, true);
+    const runtimeStatus = () => popup.evaluate(async () => (await chrome.storage.local.get('lastRuntimeStatus')).lastRuntimeStatus);
+    // 换模型后刷新仍应复用该视频已保存的译文；模型缓存因 model 不同不会命中。
+    const requestsBeforeReuse = modelRequests, statusBeforeReload = await runtimeStatus();
+    await popup.evaluate(async () => {
+      const { providerConfig } = await chrome.storage.local.get('providerConfig');
+      await chrome.storage.local.set({ mode: 'direct', providerConfig: { ...providerConfig, model: 'different-model' } });
+    });
+    await page.reload();
+    await page.locator('[data-suiyi-status]').waitFor({ timeout: 10000 });
+    pageDevtools = await context.newCDPSession(page);
+    await page.evaluate(() => { const video = document.querySelector('video'); if (video) video.currentTime = 1; });
+    await popup.evaluate(async () => {
+      const { providerConfig } = await chrome.storage.local.get('providerConfig');
+      await chrome.storage.local.set({ mode: 'translate', providerConfig });
+    });
+    let status;
+    for (let attempt = 0; attempt < 50; attempt++) {
+      status = await runtimeStatus();
+      if (status?.updatedAt > statusBeforeReload.updatedAt && status.phase === 'translated') break;
+      await page.waitForTimeout(200);
+    }
+    assert.equal(status?.phase, 'translated');
+    assert.equal(modelRequests, requestsBeforeReuse, 'saved video translations must avoid model requests after reload and model change');
+    // 手动重译会清除当前语言的旧译文，并强制绕过模型缓存。
+    const requestsBeforeRetranslate = modelRequests, statusBeforeRetranslate = await runtimeStatus();
+    page.once('dialog', dialog => dialog.accept());
+    await clickShadowButton('data-suiyi-status');
+    await page.locator('[data-suiyi-panel]').waitFor();
+    await clickShadowButton('data-suiyi-panel', '重新翻译本视频');
+    for (let attempt = 0; attempt < 50; attempt++) {
+      status = await runtimeStatus();
+      if (modelRequests > requestsBeforeRetranslate && status?.updatedAt > statusBeforeRetranslate.updatedAt && status.phase === 'translated') break;
+      await page.waitForTimeout(200);
+    }
+    assert.ok(modelRequests > requestsBeforeRetranslate, 'retranslate must force a model request');
+    assert.equal(status?.phase, 'translated');
     const library = await context.newPage();
     await library.goto('chrome-extension://' + installed.id + '/library.html');
     await library.locator('#usageBody tr').first().waitFor();
@@ -183,6 +225,6 @@ const courseUrl = 'https://learn.deeplearning.ai/courses/retrieval-augmented-gen
     assert.equal(remaining.transcripts.length, 4);
     assert.equal(remaining.videos.some(video => video.id === 'old-0'), false);
     assert.equal(remaining.videos.some(video => video.id === 'old-1'), false);
-    console.log('PASS: real extension injection, translation, token usage totals, in-page menu, played-video capture, full transcript persistence, library folder, retention cleanup and gated localhost API');
+    console.log('PASS: real extension injection, translation, cross-model reload reuse, forced retranslation, token usage totals, in-page menu, played-video capture, full transcript persistence, library folder, retention cleanup and gated localhost API');
   } finally { await context.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

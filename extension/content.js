@@ -1,13 +1,15 @@
 (() => {
   let settings = { enabled: false, mode: 'translate' };
   let last = '', timer, lastUrl = location.href, loadedUrl = '', boundVideo, connectionError = '';
-  const newSession = () => ({ queue: [], pending: new Set(), results: new Map(), active: 0, current: null, inFlight: new Set() });
+  const newSession = (force = false) => ({ queue: [], pending: new Set(), results: new Map(), saved: new Map(), active: 0, current: null, inFlight: new Set(), force, restoreReady: true, restoreKey: '' });
   let session = newSession();
   let settingsReady = false, watchedUrl = '', lastRecordedAt = 0, lastTranscriptSignature = '';
   function currentRecord() {
     const video = adapter.video(), metadata = adapter.metadata();
     const source = video ? adapter.transcript(video) : { cues: [], sentences: [], completeness: 'partial', language: 'und' };
-    const translations = source.sentences.filter(cue => session.results.get(cue.text)?.text).map(cue => ({ ...cue, sourceText: cue.text, text: session.results.get(cue.text).text, targetLanguage: settings.targetLanguage || 'Chinese' }));
+    const translations = source.sentences.map(cue => ({ cue, text: session.results.get(cue.text)?.text || session.saved.get(cue.text)?.text }))
+      .filter(item => item.text)
+      .map(({ cue, text }) => ({ ...cue, sourceText: cue.text, text, targetLanguage: settings.targetLanguage || 'Chinese' }));
     return { video: { ...metadata, position: video?.currentTime || 0, duration: Number.isFinite(video?.duration) ? video.duration : 0 }, transcript: { language: source.language, completeness: source.completeness, cues: source.cues, translations } };
   }
   async function recordVideo(force = false) {
@@ -108,7 +110,8 @@
       applySettings({ ...settings, enabled });
     },
     openSettings: () => chrome.runtime.sendMessage({ type: 'openSettings' }),
-    openLibrary: () => chrome.runtime.sendMessage({ type: 'openLibrary' })
+    openLibrary: () => chrome.runtime.sendMessage({ type: 'openLibrary' }),
+    retranslate: retranslateVideo
   });
   statusButton.addEventListener('click', () => panel.toggle(indicator));
 
@@ -143,18 +146,45 @@
     if (JSON.stringify(previous) === JSON.stringify(next)) return;
     clear(); loadedUrl = ''; adapter.reset(); session = newSession();
   }
+  function prepareRestore() {
+    const context = session, targetLanguage = settings.targetLanguage || 'Chinese';
+    const key = location.href + '\n' + targetLanguage;
+    if (context.restoreKey) return;
+    context.restoreKey = key;
+    context.restoreReady = false;
+    chrome.runtime.sendMessage({ type: 'library', action: 'translations', url: location.href, targetLanguage }).then(response => {
+      if (context !== session || response?.error) return;
+      for (const item of response.result?.translations || []) {
+        if (typeof item.sourceText !== 'string' || typeof item.text !== 'string' || !item.text) continue;
+        if (!context.results.has(item.sourceText) && !context.saved.has(item.sourceText)) context.saved.set(item.sourceText, { text: item.text });
+      }
+    }).catch(() => {}).finally(() => {
+      if (context !== session) return;
+      context.restoreReady = true;
+      pump(context);
+    });
+  }
+  async function retranslateVideo() {
+    const targetLanguage = settings.targetLanguage || 'Chinese';
+    const response = await chrome.runtime.sendMessage({ type: 'library', action: 'clearTranslations', url: location.href, targetLanguage });
+    if (response?.error) throw new Error(response.error);
+    clear();
+    session = newSession(true);
+    session.restoreKey = location.href + '\n' + targetLanguage;
+  }
   function pump(context) {
-    if (context !== session) return;
+    if (context !== session || !context.restoreReady) return;
     while (context.active < 2 && context.queue.length) {
       const index = context.queue.indexOf(context.current);
       // 最多一个预翻译请求，给当前字幕保留一个并发位。
       if (index < 0 && context.active >= 1 && !context.inFlight.has(context.current)) break;
       const text = context.queue.splice(index >= 0 ? index : 0, 1)[0];
+      if (context.results.get(text)?.text || context.saved.has(text)) { context.pending.delete(text); continue; }
       const attempts = (context.results.get(text)?.attempts || 0) + 1;
       context.results.delete(text);
       context.active++;
       context.inFlight.add(text);
-      chrome.runtime.sendMessage({ type: 'translate', text, context: adapter.metadata() }).then(result => {
+      chrome.runtime.sendMessage({ type: 'translate', text, context: adapter.metadata(), force: context.force === true }).then(result => {
         const value = result || { error: '模型未返回结果' };
         context.results.set(text, value.error ? { ...value, attempts, retryAt: Date.now() + 2000 * 2 ** (attempts - 1) } : value);
         if (context.results.size > 500) context.results.delete(context.results.keys().next().value);
@@ -167,7 +197,7 @@
   function schedule(text, priority = false) {
     if (!text) return;
     if (priority) session.current = text;
-    const previous = session.results.get(text);
+    const previous = session.results.get(text) || session.saved.get(text);
     if (previous && (!priority || !previous.retryable || previous.attempts >= 3 || Date.now() < previous.retryAt)) return;
     if (session.pending.has(text)) {
       const index = session.queue.indexOf(text);
@@ -208,7 +238,7 @@
     statusButton.textContent = settings.mode === 'direct' ? '随译 · 原字幕模式' : '随译 · 双语已开启';
     const frame = adapter.frame(video);
     if (settings.mode !== 'direct') statusButton.textContent = frame.hasTimeline ? '随译 · 双语预翻译' : '随译 · 实时翻译';
-    if (settings.mode !== 'direct') prefetch(frame);
+    if (settings.mode !== 'direct') { prepareRestore(); prefetch(frame); }
     const text = frame.text;
     if (!text) {
       if (last) clear();
@@ -230,9 +260,9 @@
       schedule(text, true);
     }
     last = text;
-    const result = session.results.get(text);
+    const result = session.results.get(text) || session.saved.get(text);
     target.className = result?.text ? 'target' : 'target status';
-    target.textContent = result?.text ? SuiyiCaptions.displayTranslation(result.text, frame.window, video.currentTime) : result?.error || '翻译中…';
+    target.textContent = result?.text ? SuiyiCaptions.displayTranslation(result.text, frame.window, video.currentTime) : !session.restoreReady ? '正在读取本地译文…' : result?.error || '翻译中…';
     if (result?.error) statusButton.textContent = result.retryable && result.attempts < 3 ? '随译 · 请求失败，稍后自动重试' : '随译 · 翻译失败，点此设置';
     report(result?.error ? 'error' : result?.text ? 'translated' : 'translating');
   }

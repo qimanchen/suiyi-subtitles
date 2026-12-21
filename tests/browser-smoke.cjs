@@ -28,6 +28,7 @@ const url = 'https://learn.deeplearning.ai/courses/retrieval-augmented-generatio
           if (message.type === 'getSettings') return window.liveSettings || { enabled: false, mode: 'direct' };
           if (message.type === 'openSettings') return { ok: true };
           if (message.type === 'reportStatus') return { ok: true };
+          if (message.type === 'library') return { result: message.action === 'translations' ? { translations: [] } : { removed: 0 } };
           if (message.type === 'saveSubtitlePosition') {
             window.savedPosition = message.position;
             return { ok: true };

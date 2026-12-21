@@ -2,13 +2,26 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-function setup() {
+function setup(options = {}) {
   const source = fs.readFileSync('extension/content.js', 'utf8');
   let now = 0;
-  const calls = [];
-  const context = { Date: { now: () => now }, adapter: { metadata: () => ({}) }, recordVideo() {}, chrome: { runtime: { sendMessage: message => new Promise(resolve => calls.push({ ...message, resolve })) } } };
-  vm.runInNewContext(source.match(/  const newSession = .*;/)[0] + '\nlet session = newSession();\n' + source.slice(source.indexOf('  function pump(context)'), source.indexOf('  function poll()')) + '\nglobalThis.api = { schedule, prefetch, state: () => session, reset: () => { session = newSession(); } };', context);
-  return { ...context.api, calls, advance: ms => { now += ms; }, settle: async (index, result) => { calls[index].resolve(result); await new Promise(resolve => setImmediate(resolve)); } };
+  const calls = [], libraryCalls = [];
+  const settings = { targetLanguage: 'Chinese' }, location = { href: 'https://video.example/watch?v=1' };
+  const context = {
+    Date: { now: () => now }, adapter: { metadata: () => ({}) }, recordVideo() {}, settings, location, clear() {},
+    chrome: { runtime: { sendMessage: message => {
+      if (message.type === 'library') {
+        libraryCalls.push(message);
+        return Promise.resolve({ result: { translations: options.restored || [] } });
+      }
+      return new Promise(resolve => calls.push({ ...message, resolve }));
+    } } }
+  };
+  const script = source.match(/  const newSession = .*;/)[0] + '\nlet session = newSession();\n' +
+    source.slice(source.indexOf('  function prepareRestore()'), source.indexOf('  function poll()')) +
+    '\nglobalThis.api = { schedule, prefetch, prepareRestore, retranslateVideo, pump: () => pump(session), state: () => session, reset: (force = false) => { session = newSession(force); } };';
+  vm.runInNewContext(script, context);
+  return { ...context.api, calls, libraryCalls, advance: ms => { now += ms; }, restore: async () => { await new Promise(resolve => setImmediate(resolve)); }, settle: async (index, result) => { calls[index].resolve(result); await new Promise(resolve => setImmediate(resolve)); } };
 }
 test('prefetch leaves a free slot for current subtitles and promotes queued work', async () => {
   const app = setup();
@@ -45,6 +58,25 @@ test('an old session cannot launch queued work or contaminate the new session', 
   app.schedule('new', true); await app.settle(0, { text: '旧译文' });
   assert.deepEqual(app.calls.map(call => call.text), ['old', 'new']);
   assert.equal(app.state().results.has('old'), false);
+});
+
+test('saved video translations are applied before queued subtitles reach the model', async () => {
+  const app = setup({ restored: [{ sourceText: 'saved', text: '旧译文' }] });
+  app.prepareRestore();
+  app.schedule('saved', true);
+  app.schedule('next');
+  assert.equal(app.calls.length, 0);
+  await app.restore();
+  assert.equal(app.state().saved.get('saved').text, '旧译文');
+  assert.deepEqual(app.calls.map(call => call.text), ['next']);
+});
+test('retranslation clears stored translations and marks later requests as forced', async () => {
+  const app = setup();
+  await app.retranslateVideo();
+  assert.equal(app.libraryCalls[0].action, 'clearTranslations');
+  assert.equal(app.state().force, true);
+  app.schedule('current', true);
+  assert.equal(app.calls[0].force, true);
 });
 
 test('timeline gaps prefetch upcoming subtitles without a current subtitle', async () => {

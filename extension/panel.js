@@ -1,5 +1,5 @@
 globalThis.SuiyiPanel = (() => {
-  function create({ getCurrent, getSettings, setEnabled, openSettings, openLibrary }) {
+  function create({ getCurrent, getSettings, setEnabled, openSettings, openLibrary, retranslate }) {
     const host = document.createElement('div');
     host.dataset.suiyiPanel = '';
     host.style.cssText = 'position:fixed;z-index:2147483000;display:none;pointer-events:auto';
@@ -20,7 +20,7 @@ globalThis.SuiyiPanel = (() => {
       link.href = url; link.download = 'suiyi-transcript.' + (format === 'markdown' ? 'md' : format); link.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
     }
-    function showRecord(value) {
+    function showRecord(value, currentVideo = false) {
       record = value; body.replaceChildren();
       const title = document.createElement('p'); title.textContent = value.video.title;
       const info = document.createElement('p'); info.className = 'muted';
@@ -37,9 +37,24 @@ globalThis.SuiyiPanel = (() => {
         };
         actions.append(button);
       }
+      if (currentVideo) {
+        const retranslateButton = document.createElement('button');
+        retranslateButton.textContent = '重新翻译本视频';
+        retranslateButton.onclick = async () => {
+          if (!confirm('将清除本视频当前目标语言的已保存译文，并在播放到对应字幕时重新调用模型。是否继续？')) return;
+          retranslateButton.disabled = true;
+          try {
+            await retranslate();
+            showRecord(getCurrent(), true);
+            feedback('已开始重新翻译，播放到的字幕会逐句更新');
+          } catch (error) { feedback(error.message); }
+          finally { retranslateButton.disabled = false; }
+        };
+        actions.append(retranslateButton);
+      }
       body.append(title, info, actions, pre);
     }
-    async function current() { requestVersion++; feedback(''); showRecord(getCurrent()); }
+    async function current() { requestVersion++; feedback(''); showRecord(getCurrent(), true); }
     async function history() {
       const version = ++requestVersion; feedback('正在读取观看记录…');
       try {

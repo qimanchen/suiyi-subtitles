@@ -56,6 +56,17 @@ globalThis.SuiyiLibraryCore = (() => {
     }
     return { language: incoming?.language || previous?.language || 'und', completeness: complete && cues.length ? 'full' : 'partial', cues, translations: [...translations.values()].slice(-20000).sort((a, b) => a.start - b.start), updatedAt: Date.now() };
   }
+  function translationsForLanguage(translations, targetLanguage) {
+    const bySource = new Map();
+    for (const item of Array.isArray(translations) ? translations : []) {
+      if (item?.targetLanguage !== targetLanguage || typeof item.sourceText !== 'string' || !item.sourceText || typeof item.text !== 'string' || !item.text.trim()) continue;
+      bySource.set(item.sourceText, item.text);
+    }
+    return [...bySource].map(([sourceText, text]) => ({ sourceText, text }));
+  }
+  function withoutTranslations(transcript, targetLanguage) {
+    return { ...transcript, translations: (transcript?.translations || []).filter(item => item.targetLanguage !== targetLanguage), updatedAt: Date.now() };
+  }
   function timestamp(seconds, separator = '.') {
     const milliseconds = Math.max(0, Math.round(seconds * 1000));
     return `${String(Math.floor(milliseconds / 3600000)).padStart(2, '0')}:${String(Math.floor(milliseconds / 60000) % 60).padStart(2, '0')}:${String(Math.floor(milliseconds / 1000) % 60).padStart(2, '0')}${separator}${String(milliseconds % 1000).padStart(3, '0')}`;
@@ -83,5 +94,5 @@ globalThis.SuiyiLibraryCore = (() => {
     }
     return matches;
   }
-  return { canonicalUrl, normalizeCues, mergeTranscript, retentionDefaults, normalizeRetention, planCleanup, timestamp, format, search };
+  return { canonicalUrl, normalizeCues, mergeTranscript, translationsForLanguage, withoutTranslations, retentionDefaults, normalizeRetention, planCleanup, timestamp, format, search };
 })();

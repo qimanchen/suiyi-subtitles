@@ -22,6 +22,30 @@ test('partial transcript accumulates without duplicates and translations remain 
   const merged = core.mergeTranscript(first, { cues, translations: [{ start: 0, end: 3, text: '一条可搜索的字幕。', sourceText: cues[0].text, targetLanguage: 'Chinese' }] });
   assert.equal(merged.cues.length, 2); assert.equal(merged.translations.length, 1); assert.equal(merged.completeness, 'partial');
 });
+test('saved translations restore by exact source text and target language', () => {
+  const translations = [
+    { start: 0, end: 1, sourceText: 'Hello', text: '你好', targetLanguage: 'Chinese' },
+    { start: 1, end: 2, sourceText: 'Hello', text: 'こんにちは', targetLanguage: 'Japanese' },
+    { start: 2, end: 3, sourceText: '', text: 'empty', targetLanguage: 'Chinese' },
+    { start: 3, end: 4, sourceText: 'World', text: '世界', targetLanguage: 'Chinese' }
+  ];
+  assert.deepEqual(JSON.parse(JSON.stringify(core.translationsForLanguage(translations, 'Chinese'))), [
+    { sourceText: 'Hello', text: '你好' },
+    { sourceText: 'World', text: '世界' }
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(core.translationsForLanguage(translations, 'Korean'))), []);
+});
+test('retranslation clears only the selected target language without changing source cues', () => {
+  const transcript = { cues, translations: [
+    { sourceText: cues[0].text, text: '你好', targetLanguage: 'Chinese' },
+    { sourceText: cues[1].text, text: 'こんにちは', targetLanguage: 'Japanese' }
+  ] };
+  const next = core.withoutTranslations(transcript, 'Chinese');
+  assert.equal(next.translations.length, 1);
+  assert.equal(next.translations[0].targetLanguage, 'Japanese');
+  assert.deepEqual(next.cues, cues);
+  assert.equal(transcript.translations.length, 2);
+});
 test('exports contain transcript data and explicit completeness', () => {
   const record = { video: { id: 'v1', title: 'Demo', url: 'https://video.example/watch' }, transcript: core.mergeTranscript(null, { cues, completeness: 'partial' }) };
   assert.match(core.format(record, 'srt'), /00:00:00,000 --> 00:00:03,000/);
