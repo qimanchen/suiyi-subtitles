@@ -24,13 +24,14 @@ function setup(options = {}) {
       runtime: { getManifest: () => JSON.parse(fs.readFileSync('extension/manifest.json', 'utf8')), getURL: file => 'chrome-extension://test/' + file, onInstalled: { addListener() {} }, onStartup: { addListener() {} }, onMessage: { addListener(fn) { listener = fn; } } },
       tabs: { sendMessage: async () => {} }
     },
-    fetch: async (url, options) => {
+    fetch: async (url, requestOptions) => {
       requests++;
-      calls.push({ url, headers: options.headers, body: JSON.parse(options.body) });
-      return { ok: true, json: async () => ({ choices: [{ message: { content: '你好' } }] }) };
+      calls.push({ url, headers: requestOptions.headers, body: JSON.parse(requestOptions.body) });
+      return { ok: true, json: async () => ({ choices: [{ message: { content: '你好' } }], ...(options.usage ? { usage: options.usage } : {}) }) };
     }
   };
   vm.runInNewContext(fs.readFileSync('extension/models.js', 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync('extension/usage.js', 'utf8'), context);
   context.importScripts = () => {};
   vm.runInNewContext(fs.readFileSync('extension/background.js', 'utf8'), context);
   return {
@@ -49,6 +50,23 @@ test('translation uses Qwen API and repeated subtitles reuse cache', async () =>
   assert.equal(app.calls[0].headers.Authorization, 'Bearer test-secret');
   assert.equal(app.calls[0].body.translation_options.target_lang, 'Chinese');
 });
+test('actual model calls accumulate token usage without counting cache hits twice', async () => {
+  const app = setup({ usage: { prompt_tokens: 12, completion_tokens: 3 } });
+  const responses = await Promise.all([
+    app.send({ type: 'translate', text: 'Hello' }),
+    app.send({ type: 'translate', text: 'Welcome' })
+  ]);
+  assert.deepEqual(responses.map(response => response.text), ['你好', '你好']);
+  await app.send({ type: 'translate', text: 'Hello' });
+  const stats = app.data.tokenUsage;
+  const row = Object.values(stats.models)[0];
+  assert.equal(row.model, 'qwen-mt-plus');
+  assert.equal(row.endpoint, 'dashscope.aliyuncs.com');
+  assert.equal(row.inputTokens, 24);
+  assert.equal(row.outputTokens, 6);
+  assert.equal(app.count(), 2);
+});
+
 test('different endpoint and target language have independent caches', async () => {
   const app = setup();
   await app.send({ type: 'translate', text: 'Hello' });

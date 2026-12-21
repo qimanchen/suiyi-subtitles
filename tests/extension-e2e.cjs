@@ -50,7 +50,7 @@ const courseUrl = 'https://learn.deeplearning.ai/courses/retrieval-augmented-gen
     let modelRequests = 0;
     await context.route('https://dashscope.aliyuncs.com/**', route => {
       modelRequests++;
-      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: '欢迎使用随译。' } }] }) });
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: '欢迎使用随译。' } }], usage: { prompt_tokens: 120, completion_tokens: 30 } }) });
     });
     await popup.evaluate(async () => {
       await chrome.storage.local.set({ enabled: true, mode: 'translate', providerConfig: { protocol: 'qwen-mt', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKey: 'fake-e2e-key', model: 'qwen-mt-plus', targetLanguage: 'Chinese' } });
@@ -84,11 +84,30 @@ const courseUrl = 'https://learn.deeplearning.ai/courses/retrieval-augmented-gen
     assert.equal(record.result.transcript.cues.length, 3);
     const library = await context.newPage();
     await library.goto('chrome-extension://' + installed.id + '/library.html');
+    await library.locator('#usageBody tr').first().waitFor();
+    assert.match(await library.locator('#usageBody').innerText(), /qwen-mt-plus/);
+    const expectedUsage = await library.evaluate(async () => {
+      const { tokenUsage } = await chrome.storage.local.get('tokenUsage');
+      return Object.values(tokenUsage.models).reduce((sum, row) => ({ input: sum.input + row.inputTokens, output: sum.output + row.outputTokens }), { input: 0, output: 0 });
+    });
+    const number = value => value.toLocaleString('zh-CN');
+    assert.equal(await library.locator('#usageInput').innerText(), number(expectedUsage.input));
+    assert.equal(await library.locator('#usageOutput').innerText(), number(expectedUsage.output));
+    assert.equal(await library.locator('#usageTotal').innerText(), number(expectedUsage.input + expectedUsage.output));
+    await library.click('#refreshUsage');
+    assert.equal(await library.locator('#usageInput').innerText(), number(expectedUsage.input));
     await library.locator('.video').first().waitFor();
     await library.locator('.video').first().click();
     assert.match(await library.locator('#transcript').inputValue(), /Welcome to/);
     fs.mkdirSync('tests/output', { recursive: true });
+    const usageCard = library.locator('section.card').filter({ has: library.locator('#usageBody') });
+    await usageCard.screenshot({ path: 'tests/output/usage-desktop.png' });
     await library.screenshot({ path: 'tests/output/library-page.png', fullPage: true });
+    await library.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await library.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+    await usageCard.screenshot({ path: 'tests/output/usage-mobile.png' });
+    await library.screenshot({ path: 'tests/output/library-page-mobile.png', fullPage: true });
+    await library.setViewportSize({ width: 1440, height: 1000 });
     const downloadEvent = library.waitForEvent('download');
     await library.click('#exportAll');
     assert.equal((await downloadEvent).suggestedFilename(), 'suiyi-library.json');
@@ -159,6 +178,6 @@ const courseUrl = 'https://learn.deeplearning.ai/courses/retrieval-augmented-gen
     assert.equal(remaining.transcripts.length, 4);
     assert.equal(remaining.videos.some(video => video.id === 'old-0'), false);
     assert.equal(remaining.videos.some(video => video.id === 'old-1'), false);
-    console.log('PASS: real extension injection, translation, in-page menu, played-video capture, full transcript persistence, library folder, retention cleanup and gated localhost API');
+    console.log('PASS: real extension injection, translation, token usage totals, in-page menu, played-video capture, full transcript persistence, library folder, retention cleanup and gated localhost API');
   } finally { await context.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,5 +1,6 @@
-importScripts('models.js', 'library-core.js', 'library-store.js', 'library-api.js');
+importScripts('models.js', 'usage.js', 'library-core.js', 'library-store.js', 'library-api.js');
 const pending = new Map();
+let usageWrites = Promise.resolve();
 const subscribers = new Set();
 chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' });
 chrome.runtime.onInstalled.addListener(async () => {
@@ -55,6 +56,18 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   }
 });
 
+function recordUsage(config, usage) {
+  const job = usageWrites.catch(() => {}).then(async () => {
+    const stored = await chrome.storage.local.get(SuiyiUsage.storageKey);
+    const stats = SuiyiUsage.add(stored[SuiyiUsage.storageKey], config, usage);
+    await chrome.storage.local.set({ [SuiyiUsage.storageKey]: stats });
+  });
+  usageWrites = job.catch(() => {});
+  return job.catch(error => {
+    console.warn('source=background.js:67 Failed to persist model token usage', error);
+  });
+}
+
 async function translate(text, context = {}) {
   const config = SuiyiModels.normalize(SuiyiModels.readConfig(await chrome.storage.local.get(['providerConfig', 'apiKey', 'model'])));
   if (!await chrome.permissions.contains({ origins: [SuiyiModels.permissionOrigin(config)] })) throw new Error('请在随译设置中保存配置，允许访问所选模型服务');
@@ -64,7 +77,7 @@ async function translate(text, context = {}) {
   if (cached[cacheKey]) return cached[cacheKey];
   if (pending.has(key)) return pending.get(key);
   const job = (async () => {
-    const result = await SuiyiModels.translate(config, text, fetch, context);
+    const result = await SuiyiModels.translate(config, text, fetch, context, usage => recordUsage(config, usage));
     // 限制本地缓存条目，避免长期观看占满扩展存储。
     const all = await chrome.storage.local.get(null);
     const keys = Object.keys(all).filter(k => k.startsWith('t:'));
@@ -120,7 +133,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
       const config = SuiyiModels.normalize(message.config);
       if (!await chrome.permissions.contains({ origins: [SuiyiModels.permissionOrigin(config)] })) throw new Error('尚未允许访问此模型服务');
-      return SuiyiModels.translate(config, 'Hello, welcome to the course.');
+      return SuiyiModels.translate(config, 'Hello, welcome to the course.', fetch, {}, usage => recordUsage(config, usage));
     })().then(text => sendResponse({ text })).catch(error => sendResponse({ error: error.message }));
     return true;
   }

@@ -87,6 +87,36 @@ globalThis.SuiyiModels = (() => {
     }
     return { url, headers, body };
   }
+  function validUsageCount(value) {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+  }
+  function sumUsage(fields) {
+    if (!fields.some(validUsageCount)) return null;
+    return Math.trunc(fields.reduce((sum, value) => sum + (validUsageCount(value) ? value : 0), 0));
+  }
+  function extractUsage(protocol, data) {
+    const usage = data?.usage || data?.usageMetadata;
+    if (!usage || typeof usage !== 'object') return null;
+    let inputTokens, outputTokens;
+    if (protocol === 'anthropic') {
+      inputTokens = sumUsage([usage.input_tokens, usage.cache_creation_input_tokens, usage.cache_read_input_tokens]);
+      outputTokens = sumUsage([usage.output_tokens]);
+    } else if (protocol === 'gemini') {
+      inputTokens = sumUsage([usage.promptTokenCount]);
+      if (validUsageCount(usage.totalTokenCount) && validUsageCount(usage.promptTokenCount)) {
+        outputTokens = Math.max(0, Math.trunc(usage.totalTokenCount - usage.promptTokenCount));
+      } else {
+        outputTokens = sumUsage([usage.candidatesTokenCount, usage.thoughtsTokenCount]);
+      }
+    } else {
+      inputTokens = sumUsage([usage.prompt_tokens]);
+      if (inputTokens === null) inputTokens = sumUsage([usage.input_tokens, usage.cache_creation_input_tokens, usage.cache_read_input_tokens]);
+      outputTokens = sumUsage([usage.completion_tokens]);
+      if (outputTokens === null) outputTokens = sumUsage([usage.output_tokens]);
+    }
+    if (inputTokens === null && outputTokens === null) return null;
+    return { inputTokens: inputTokens || 0, outputTokens: outputTokens || 0 };
+  }
   function parse(config, data) {
     let text = '', truncated = false;
     if (config.protocol === 'anthropic') {
@@ -106,7 +136,7 @@ globalThis.SuiyiModels = (() => {
     if (!text.trim()) throw new Error('服务未返回译文，请检查模型 ID 与接口协议是否匹配');
     return text.trim();
   }
-  async function translate(config, text, fetcher = fetch, context = {}) {
+  async function translate(config, text, fetcher = fetch, context = {}, onUsage = null) {
     const call = request(config, text, context);
     let response;
     try {
@@ -124,10 +154,12 @@ globalThis.SuiyiModels = (() => {
       if (error.name === 'TimeoutError' || error.name === 'AbortError') throw Object.assign(new Error('模型响应超时，请稍后重试'), { retryable: true });
       throw new Error('接口没有返回有效 JSON，请检查 Base URL');
     }
+    const usage = extractUsage(config.protocol, data);
+    if (usage && typeof onUsage === 'function') await onUsage(usage);
     return parse(config, data);
   }
   function cacheIdentity(config, text, context = {}) {
     return JSON.stringify([4, config.protocol, config.baseUrl, config.model, config.targetLanguage, config.enableThinking !== false, config.thinkingStyle || '', text, translationContext(context, text, config.targetLanguage)]);
   }
-  return { buildVersion: '0.5.2', presets, readConfig, normalize, permissionOrigin, request, parse, translate, cacheIdentity };
+  return { buildVersion: '0.5.2', presets, readConfig, normalize, permissionOrigin, request, extractUsage, parse, translate, cacheIdentity };
 })();

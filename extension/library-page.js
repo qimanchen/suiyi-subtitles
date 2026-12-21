@@ -62,6 +62,38 @@ function showRetention({ retention, cleanupStatus: status }) {
   const cleaned = status.lastCleanedAt ? `最近实际清理：${new Date(status.lastCleanedAt).toLocaleString()}，当时删除 ${status.lastCleanedRemoved || 0} 条` : '尚未删除过记录';
   byId('cleanupStatus').textContent = `上次检查：${checked} · 本次检查删除 ${status.lastRemoved || 0} 条${Number.isFinite(status.lastTotal) ? ` · 上次统计 ${status.lastTotal} 个视频` : ''}\n${cleaned}${status.lastError ? `\n最近错误：${status.lastError}` : ''}`;
 }
+const tokenFormatter = new Intl.NumberFormat('zh-CN');
+const formatTokens = value => tokenFormatter.format(value);
+function renderUsage(stats) {
+  const rows = SuiyiUsage.rows(stats), totals = SuiyiUsage.totals(stats);
+  for (const [id, value] of [['usageInput', totals.inputTokens], ['usageOutput', totals.outputTokens], ['usageTotal', totals.totalTokens], ['usageFootInput', totals.inputTokens], ['usageFootOutput', totals.outputTokens], ['usageFootTotal', totals.totalTokens]]) byId(id).textContent = formatTokens(value);
+  const body = byId('usageBody');
+  body.replaceChildren();
+  if (!rows.length) {
+    const row = document.createElement('tr'), cell = document.createElement('td');
+    cell.colSpan = 6; cell.className = 'muted'; cell.textContent = '暂无用量记录；功能上线后完成一次实际模型请求，这里会按模型累计。';
+    row.append(cell); body.append(row);
+  }
+  for (const item of rows) {
+    const row = document.createElement('tr');
+    const values = [item.model, item.endpoint || '未知主机', formatTokens(item.inputTokens), formatTokens(item.outputTokens), formatTokens(item.totalTokens), item.updatedAt ? new Date(item.updatedAt).toLocaleString() : ''];
+    values.forEach((value, index) => {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      if (index === 0) cell.className = 'model';
+      if (index === 1) cell.className = 'endpoint';
+      row.append(cell);
+    });
+    body.append(row);
+  }
+  byId('usageUpdated').textContent = stats?.updatedAt ? `最近一次计量：${new Date(stats.updatedAt).toLocaleString()}。数据保存在本机，不包含 API Key 或字幕内容。` : '数据保存在本机，不包含 API Key 或字幕内容。';
+}
+async function loadUsage() {
+  renderUsage(await api('usage'));
+}
+byId('refreshUsage').onclick = async () => {
+  try { await loadUsage(); } catch (error) { feedback(error.message); }
+};
 byId('format').onchange = render;
 let searchTimer;
 byId('query').oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => list(), 200); };
@@ -157,6 +189,7 @@ byId('apiExample').textContent = `chrome.runtime.sendMessage("${chrome.runtime.i
     byId('historyEnabled').checked = settings.historyEnabled;
     showRetention(settings);
     showApi(await api('apiSettings'));
+    await loadUsage().catch(error => feedback(`Token 用量读取失败：${error.message}`));
     try { showRetention(await api('cleanup')); }
     catch (error) { feedback(`自动清理检查失败：${error.message}`); }
     await list();

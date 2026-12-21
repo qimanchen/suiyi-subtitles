@@ -60,6 +60,7 @@ globalThis.SuiyiLibraryApi = (() => {
     }
     if (!trustedPage(sender)) throw new Error('请在字幕资料库中进行此操作');
     if (action === 'remove') return SuiyiLibrary.remove(message.id);
+    if (action === 'usage') return (await chrome.storage.local.get('tokenUsage')).tokenUsage || null;
     if (action === 'cleanup') {
       await checkCleanup(false);
       return retentionState();
