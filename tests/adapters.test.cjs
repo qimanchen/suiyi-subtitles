@@ -73,8 +73,50 @@ test('translation context is split into short timed display units instead of a p
   assert.ok(chunks.length >= 2);
   assert.ok(chunks.every(chunk => chunk.length <= 38));
   assert.equal(core.displayTranslation(text, { start: 0, end: 12 }, 0), chunks[0]);
-  assert.equal(core.displayTranslation(text, { start: 0, end: 12 }, 11.99), chunks.at(-1));
+  const last = core.displayTranslation(text, { start: 0, end: 12 }, 11.99);
+  assert.match(last, /研究人员也在探索新的应用/);
+  assert.match(last, /例如教育和医疗。$/);
+  assert.doesNotMatch(last, /并帮助员工查询内部政策/);
   assert.notEqual(core.displayTranslation(text, { start: 0, end: 12 }, 0), text);
+});
+test('original subtitles overlap only short or connected endings and trim the retained context', () => {
+  const core = context.SuiyiCaptions;
+  const raw = [
+    { start: 0, end: 4, text: 'First clause' },
+    { start: 4, end: 8, text: 'second clause' },
+    { start: 8, end: 9, text: 'third.' },
+    { start: 9, end: 12, text: 'Next sentence.' }
+  ];
+  const sentences = core.groupSentences(raw);
+  assert.equal(core.displayOriginal(raw, sentences, 8.5), 'second clause third.');
+  assert.equal(core.displayOriginal(raw, sentences, 9.5), 'Next sentence.');
+  const ordinary = [
+    { start: 0, end: 4, text: 'Short prefix' },
+    { start: 4, end: 8, text: 'The sufficiently long current subtitle continues without a connector.' }
+  ];
+  assert.equal(core.displayOriginal(ordinary, core.groupSentences(ordinary), 6), ordinary[1].text);
+  const longRaw = [
+    { start: 0, end: 6, text: 'word '.repeat(40).trim() },
+    { start: 6, end: 7, text: 'end.' }
+  ];
+  const shown = core.displayOriginal(longRaw, core.groupSentences(longRaw), 6.5);
+  assert.match(shown, /end\.$/);
+  assert.ok(shown.length < 100);
+});
+test('translation chunks keep parentheticals intact and retain only the previous timed chunk', () => {
+  const core = context.SuiyiCaptions;
+  const text = '在构建了像这样的用于响应客户订单查询的智能体工作流（agentic workflow）之后，事实证明，很难提前预知哪些环节可能会出错。';
+  const chunks = core.splitTranslation(text);
+  assert.equal(chunks.length, 3);
+  assert.ok(chunks.every(chunk => !/^[\p{Pe}，。！？；、,.!?;:：]/u.test(chunk)));
+  assert.ok(chunks.every(chunk => !/[（(\[]$/.test(chunk)));
+  assert.ok(chunks.some(chunk => chunk.includes('（agentic workflow）')));
+  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const secondTime = 37 + 11 * chunks[0].length / total + .01;
+  const shown = core.displayTranslation(text, { start: 37, end: 48 }, secondTime);
+  assert.ok(shown.includes(chunks[0]) && shown.includes(chunks[1]));
+  const last = core.displayTranslation(text, { start: 37, end: 48 }, 47.99);
+  assert.equal(last, chunks.at(-1));
 });
 test('a standard video on a new site reuses sentence grouping and lookahead without an adapter', async () => {
   const raw = [{ startTime: 0, endTime: 3, text: 'We can focus the power of' }, { startTime: 3, endTime: 6, text: 'models on this task.' }];
@@ -86,5 +128,7 @@ test('a standard video on a new site reuses sentence grouping and lookahead with
   assert.equal(site.hasTimeline(video), true);
   assert.equal(site.caption(video), 'We can focus the power of models on this task.');
   assert.equal(site.displayCaption(video), 'We can focus the power of');
+  video.currentTime = 4;
+  assert.equal(site.displayCaption(video), 'We can focus the power of models on this task.');
   assert.equal(site.upcoming(video)[0], site.caption(video));
 });

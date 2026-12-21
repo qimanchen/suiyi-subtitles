@@ -151,7 +151,7 @@ globalThis.LightSubtitleAdapters = (() => {
       return {
         window, hasTimeline: data.raw.length > 0,
         text: window?.text || live(video),
-        displayText: SuiyiCaptions.textAt(data.raw, time) || live(video),
+        displayText: SuiyiCaptions.displayOriginal(data.raw, data.sentences, time) || live(video),
         upcoming: data.sentences.filter(cue => cue.end > time && cue.start <= time + 30).slice(0, 5).map(cue => cue.text)
       };
     }
