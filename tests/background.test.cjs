@@ -61,6 +61,18 @@ test('different endpoint and target language have independent caches', async () 
   assert.equal(app.calls[1].body.translation_options, undefined);
 });
 
+test('changing the thinking setting does not reuse a translation from the other mode', async () => {
+  const providerConfig = { presetId: 'zhipu', protocol: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', apiKey: 'secret', model: 'glm-4.6', targetLanguage: 'Chinese', thinkingStyle: 'type' };
+  const app = setup({ stored: { providerConfig } });
+  await app.send({ type: 'translate', text: 'Hello' });
+  app.data.providerConfig.enableThinking = false;
+  await app.send({ type: 'translate', text: 'Hello' });
+  await app.send({ type: 'translate', text: 'Hello' });
+  assert.equal(app.count(), 2);
+  assert.deepEqual(app.calls[0].body.thinking, { type: 'enabled' });
+  assert.deepEqual(app.calls[1].body.thinking, { type: 'disabled' });
+});
+
 test('page context reaches translation and cache without sending URL query credentials', async () => {
   const app = setup();
   const text = 'Learn more about retrievers.';
@@ -113,6 +125,7 @@ test('missing key produces an actionable error without network traffic', async (
 test('DeepLearning.AI is supported without trusting lookalike domains', async () => {
   const app = setup();
   assert.equal((await app.send({ type: 'getSettings' }, 'https://learn.deeplearning.ai/courses/test/lesson/one/intro')).enabled, true);
+  assert.equal((await app.send({ type: 'getSettings' }, 'https://www.deeplearning.ai/courses/test/lesson/one/intro')).enabled, true);
   assert.equal((await app.send({ type: 'translate', text: 'Hello' }, 'https://learn.deeplearning.ai/courses/test/lesson/one/intro')).text, '你好');
   assert.ok((await app.send({ type: 'translate', text: 'Hello' }, 'https://learn.deeplearning.ai.evil.example/')).error);
   assert.ok((await app.send({ type: 'translate', text: 'Hello' }, 'http://learn.deeplearning.ai/')).error);

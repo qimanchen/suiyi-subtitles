@@ -1,5 +1,5 @@
 const byId = id => document.getElementById(id);
-const configFields = ['protocol', 'baseUrl', 'apiKey', 'model', 'targetLanguage'];
+const configFields = ['protocol', 'baseUrl', 'apiKey', 'model', 'targetLanguage', 'thinkingStyle'];
 let profiles = {};
 const loadedVersion = chrome.runtime.getManifest?.()?.version || SuiyiModels.buildVersion;
 byId('version').textContent = '当前加载版本：' + loadedVersion;
@@ -14,13 +14,20 @@ function updateHint() {
   try { byId('destination').textContent = '字幕直连：' + new URL(byId('baseUrl').value).origin; }
   catch { byId('destination').textContent = '请在接口设置中填写服务商地址'; }
 }
+function updateThinkingVisibility() {
+  const openai = byId('protocol').value === 'openai';
+  byId('thinkingStyleSetting').hidden = !openai;
+  byId('thinkingSetting').hidden = !openai || byId('thinkingStyle').value !== 'type';
+}
 function fill(config) {
   for (const field of configFields) byId(field).value = config[field] || '';
   byId('noKey').checked = config.useApiKey === false;
+  byId('enableThinking').checked = config.enableThinking !== false;
   updateHint();
+  updateThinkingVisibility();
 }
 function formConfig() {
-  return { presetId: byId('presetId').value, ...Object.fromEntries(configFields.map(field => [field, byId(field).value.trim()])), useApiKey: !byId('noKey').checked };
+  return { presetId: byId('presetId').value, ...Object.fromEntries(configFields.map(field => [field, byId(field).value.trim()])), useApiKey: !byId('noKey').checked, enableThinking: byId('enableThinking').checked };
 }
 function busy(value) { byId('save').disabled = value; byId('test').disabled = value; }
 function status(text, error = false) { byId('status').textContent = text; byId('status').style.color = error ? '#b42318' : '#245eea'; }
@@ -46,6 +53,8 @@ byId('presetId').addEventListener('change', () => {
 });
 byId('noKey').addEventListener('change', updateHint);
 byId('baseUrl').addEventListener('input', updateHint);
+byId('protocol').addEventListener('change', updateThinkingVisibility);
+byId('thinkingStyle').addEventListener('change', updateThinkingVisibility);
 
 async function act(testOnly) {
   busy(true);

@@ -4,6 +4,8 @@ globalThis.SuiyiModels = (() => {
   const presets = {
     qwen: { label: '通义千问', protocol: 'openai', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', useApiKey: true },
     deepseek: { label: 'DeepSeek', protocol: 'openai', baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash', useApiKey: true },
+    volcengine: { label: '火山方舟（普通 API）', protocol: 'openai', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3', model: '', useApiKey: true, thinkingStyle: 'type' },
+    zhipu: { label: '智谱 BigModel（普通 API）', protocol: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: '', useApiKey: true, thinkingStyle: 'type' },
     'qwen-mt': { label: '通义翻译专用', protocol: 'qwen-mt', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-mt-plus', useApiKey: true },
     claude: { label: 'Claude', protocol: 'anthropic', baseUrl: 'https://api.anthropic.com/v1', model: '', useApiKey: true },
     gemini: { label: 'Gemini', protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: '', useApiKey: true },
@@ -12,14 +14,16 @@ globalThis.SuiyiModels = (() => {
   };
   const protocols = ['openai', 'anthropic', 'gemini', 'qwen-mt'];
   function readConfig(stored) {
-    if (stored.providerConfig) return { targetLanguage: 'Chinese', useApiKey: true, ...stored.providerConfig };
+    if (stored.providerConfig) return { targetLanguage: 'Chinese', useApiKey: true, enableThinking: true, ...stored.providerConfig };
     // 平滑兼容 0.1 / 0.2 的百炼密钥和翻译模型。
     if (stored.apiKey || stored.model) return { ...presets['qwen-mt'], presetId: 'qwen-mt', apiKey: stored.apiKey || '', model: stored.model || 'qwen-mt-plus', targetLanguage: 'Chinese' };
     return { ...presets.qwen, presetId: 'qwen', apiKey: '', targetLanguage: 'Chinese' };
   }
   function normalize(input, requireKey = true) {
-    const config = { ...input, apiKey: String(input.apiKey || '').trim(), model: String(input.model || '').trim(), targetLanguage: input.targetLanguage || 'Chinese' };
+    const config = { ...input, apiKey: String(input.apiKey || '').trim(), model: String(input.model || '').trim(), targetLanguage: input.targetLanguage || 'Chinese', enableThinking: input.enableThinking !== false };
     if (!protocols.includes(config.protocol)) throw new Error('请选择支持的接口协议');
+    if (!['', 'type'].includes(config.thinkingStyle || '')) throw new Error('不支持的思考参数格式');
+    config.thinkingStyle = config.thinkingStyle || '';
     let url;
     try { url = new URL(String(config.baseUrl || '').trim()); } catch { throw new Error('请填写有效的 API Base URL'); }
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
@@ -71,6 +75,9 @@ globalThis.SuiyiModels = (() => {
       url = config.baseUrl + '/chat/completions';
       if (config.apiKey && config.useApiKey !== false) headers.Authorization = 'Bearer ' + config.apiKey;
       body = { model: config.model, stream: false, messages: [{ role: 'system', content: system }, { role: 'user', content: text }] };
+      if (config.protocol === 'openai' && config.thinkingStyle === 'type') {
+        body.thinking = { type: config.enableThinking === false ? 'disabled' : 'enabled' };
+      }
       if (config.protocol === 'qwen-mt') {
         body.messages = [{ role: 'user', content: text }];
         body.translation_options = { source_lang: 'auto', target_lang: config.targetLanguage };
@@ -120,7 +127,7 @@ globalThis.SuiyiModels = (() => {
     return parse(config, data);
   }
   function cacheIdentity(config, text, context = {}) {
-    return JSON.stringify([3, config.protocol, config.baseUrl, config.model, config.targetLanguage, text, translationContext(context, text, config.targetLanguage)]);
+    return JSON.stringify([4, config.protocol, config.baseUrl, config.model, config.targetLanguage, config.enableThinking !== false, config.thinkingStyle || '', text, translationContext(context, text, config.targetLanguage)]);
   }
   return { buildVersion: '0.5.2', presets, readConfig, normalize, permissionOrigin, request, parse, translate, cacheIdentity };
 })();

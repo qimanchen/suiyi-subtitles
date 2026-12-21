@@ -21,6 +21,18 @@ test('previous lesson metadata is rejected after SPA navigation', () => {
   assert.equal(adapter.extractLesson(fixture, url.replace('/rrngb/', '/another/')).length, 0);
   assert.equal(adapter.extractLesson(fixture, url.replace('/retrieval-augmented-generation/', '/another-course/')).length, 0);
 });
+test('reads the current lesson captions from the App Router flight payload', () => {
+  const flight = `"queryKey":[["course","bySlug"],{"input":{"slug":"retrieval-augmented-generation"}}],` +
+    `"lessons":{"oo48h":{"index":3,"slug":"oo48h","name":"Introduction to RAG","type":"video","videoId":10171653}},` +
+    `"captions":[{"startInSeconds":0,"endInSeconds":9,"text":"First caption."},{"startInSeconds":9,"endInSeconds":18,"text":"Second caption."}],` +
+    `"dataUpdateCount":1,"queryKey":[["video","captionById"],{"input":{"videoId":10171653},"type":"query"}]`;
+  const nextUrl = url.replace('learn.deeplearning.ai', 'www.deeplearning.ai').replace('/rrngb/a-conversation-with-andrew-ng', '/oo48h/introduction-to-rag');
+  const cues = adapter.extractFlightLesson(flight, nextUrl);
+  assert.equal(cues.length, 2);
+  assert.equal(cues[1].text, 'Second caption.');
+  assert.equal(adapter.extractFlightLesson(flight, nextUrl.replace('/oo48h/', '/other/')).length, 0);
+  assert.equal(adapter.extractFlightLesson(flight, nextUrl.replace('retrieval-augmented-generation', 'other-course')).length, 0);
+});
 test('metadata and chapters are never mistaken for dialogue subtitles', () => {
   const video = { textTracks: [
     { kind: 'metadata', mode: 'showing', activeCues: [{ text: 'not dialogue' }] },

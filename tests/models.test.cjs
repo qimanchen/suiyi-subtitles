@@ -16,6 +16,22 @@ test('custom vendors use a standard chat request, no Qwen-specific parameters', 
   assert.equal(call.body.translation_options, undefined);
   assert.equal(models.request({ ...base, baseUrl: call.url }, 'Hello').url, call.url);
 });
+test('Volcengine and Zhipu use thinking.type, defaulting to enabled', () => {
+  for (const presetId of ['volcengine', 'zhipu']) {
+    const preset = models.presets[presetId];
+    const config = models.normalize({ ...base, ...preset, model: 'test-model', presetId });
+    assert.equal(config.enableThinking, true);
+    assert.equal(models.request(config, 'Hello').body.thinking.type, 'enabled');
+    assert.equal(models.request({ ...config, enableThinking: false }, 'Hello').body.thinking.type, 'disabled');
+  }
+});
+test('OpenAI-compatible vendors only send thinking controls when explicitly configured', () => {
+  assert.equal(models.request(base, 'Hello').body.thinking, undefined);
+  const config = { ...base, thinkingStyle: 'type' };
+  assert.equal(models.request(config, 'Hello').body.thinking.type, 'enabled');
+  assert.equal(models.request({ ...config, enableThinking: false }, 'Hello').body.thinking.type, 'disabled');
+  assert.throws(() => models.normalize({ ...base, thinkingStyle: 'unknown' }), /思考参数格式/);
+});
 test('Claude and Gemini use their native authentication and response shapes', async () => {
   for (const [protocol, response, header, suffix] of [
     ['anthropic', { content: [{ type: 'thinking', thinking: 'private' }, { type: 'text', text: '你好' }] }, 'x-api-key', '/messages'],
@@ -87,8 +103,14 @@ test('terminology is domain and target-language scoped; cache separates domains 
   assert.equal(models.request(config, text, dog).body.translation_options.terms, undefined);
   assert.equal(models.request({ ...config, targetLanguage: 'Japanese' }, text, rag).body.translation_options.terms, undefined);
   assert.notEqual(models.cacheIdentity(base, text, dog), models.cacheIdentity(base, text, rag));
-  assert.equal(JSON.parse(models.cacheIdentity(base, text, rag))[0], 3);
+  assert.equal(JSON.parse(models.cacheIdentity(base, text, rag))[0], 4);
   assert.equal(models.request(config, text, { title: 'x'.repeat(10000) }).body.translation_options.domains.length < 1100, true);
+});
+
+test('thinking settings separate caches while missing and explicitly enabled share an identity', () => {
+  const config = { ...base, thinkingStyle: 'type' };
+  assert.equal(models.cacheIdentity(base, 'Hello'), models.cacheIdentity({ ...base, enableThinking: true }, 'Hello'));
+  assert.notEqual(models.cacheIdentity(config, 'Hello'), models.cacheIdentity({ ...config, enableThinking: false }, 'Hello'));
 });
 
 test('transient model failures are retryable but invalid configuration is not', async () => {
