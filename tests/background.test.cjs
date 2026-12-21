@@ -121,6 +121,13 @@ test('content scripts receive settings without API credentials', async () => {
   assert.equal(settings.apiKey, undefined);
   assert.equal(settings.providerConfig, undefined);
 });
+test('subtitle background opacity defaults to 82 percent and is clamped', async () => {
+  assert.equal((await setup().send({ type: 'getSettings' })).subtitleBackgroundOpacity, 82);
+  assert.equal((await setup({ stored: { subtitleBackgroundOpacity: 0 } }).send({ type: 'getSettings' })).subtitleBackgroundOpacity, 0);
+  assert.equal((await setup({ stored: { subtitleBackgroundOpacity: 150 } }).send({ type: 'getSettings' })).subtitleBackgroundOpacity, 100);
+  assert.equal((await setup({ stored: { subtitleBackgroundOpacity: -10 } }).send({ type: 'getSettings' })).subtitleBackgroundOpacity, 0);
+  assert.equal((await setup({ stored: { subtitleBackgroundOpacity: '40' } }).send({ type: 'getSettings' })).subtitleBackgroundOpacity, 82);
+});
 test('missing configuration is reported in public settings without exposing secrets', async () => {
   const app = setup();
   app.data.apiKey = '';

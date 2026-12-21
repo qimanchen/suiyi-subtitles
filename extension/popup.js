@@ -9,6 +9,12 @@ for (const [id, preset] of Object.entries(SuiyiModels.presets)) {
   const option = document.createElement('option'); option.value = id; option.textContent = preset.label;
   byId('presetId').append(option);
 }
+function updateBackgroundOpacity() {
+  byId('subtitleBackgroundOpacityValue').textContent = byId('subtitleBackgroundOpacity').value + '%';
+}
+function storedBackgroundOpacity(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 82;
+}
 function updateHint() {
   byId('apiKey').disabled = byId('noKey').checked;
   try { byId('destination').textContent = '字幕直连：' + new URL(byId('baseUrl').value).origin; }
@@ -33,12 +39,14 @@ function busy(value) { byId('save').disabled = value; byId('test').disabled = va
 function status(text, error = false) { byId('status').textContent = text; byId('status').style.color = error ? '#b42318' : '#245eea'; }
 async function init() {
   try {
-    const stored = await chrome.storage.local.get(['enabled', 'mode', 'providerConfig', 'apiKey', 'model', 'modelProfiles']);
+    const stored = await chrome.storage.local.get(['enabled', 'mode', 'providerConfig', 'apiKey', 'model', 'modelProfiles', 'subtitleBackgroundOpacity']);
     profiles = stored.modelProfiles || {};
     const config = SuiyiModels.readConfig(stored);
     profiles[config.presetId || 'custom'] ||= config;
     byId('enabled').value = String(stored.enabled === true);
     byId('mode').value = stored.mode || 'translate';
+    byId('subtitleBackgroundOpacity').value = storedBackgroundOpacity(stored.subtitleBackgroundOpacity);
+    updateBackgroundOpacity();
     byId('presetId').value = config.presetId in SuiyiModels.presets ? config.presetId : 'custom';
     fill(config);
     busy(false);
@@ -52,6 +60,7 @@ byId('presetId').addEventListener('change', () => {
   status('已切换配置，保存后生效');
 });
 byId('noKey').addEventListener('change', updateHint);
+byId('subtitleBackgroundOpacity').addEventListener('input', updateBackgroundOpacity);
 byId('baseUrl').addEventListener('input', updateHint);
 byId('protocol').addEventListener('change', updateThinkingVisibility);
 byId('thinkingStyle').addEventListener('change', updateThinkingVisibility);
@@ -61,6 +70,7 @@ async function act(testOnly) {
   try {
     const enabled = byId('enabled').value === 'true';
     const mode = byId('mode').value;
+    const subtitleBackgroundOpacity = Number(byId('subtitleBackgroundOpacity').value);
     const needsModel = testOnly || (enabled && mode === 'translate');
     const config = needsModel ? SuiyiModels.normalize(formConfig()) : formConfig();
     if (needsModel) {
@@ -73,14 +83,14 @@ async function act(testOnly) {
       const result = await chrome.runtime.sendMessage({ type: 'testConnection', config });
       if (!result?.text) throw new Error(result?.error || '模型连接失败');
       const nextProfiles = { ...profiles, [config.presetId]: config };
-      await chrome.storage.local.set({ enabled: true, mode: 'translate', providerConfig: config, modelProfiles: nextProfiles });
+      await chrome.storage.local.set({ enabled: true, mode: 'translate', subtitleBackgroundOpacity, providerConfig: config, modelProfiles: nextProfiles });
       await chrome.storage.local.remove(['apiKey', 'model']);
       profiles = nextProfiles;
       byId('enabled').value = 'true'; byId('mode').value = 'translate';
       status('连接成功：' + result.text + '\n已保存并开启双语字幕，请返回课页播放。');
     } else {
       const nextProfiles = { ...profiles, [config.presetId]: config };
-      await chrome.storage.local.set({ enabled, mode, providerConfig: config, modelProfiles: nextProfiles });
+      await chrome.storage.local.set({ enabled, mode, subtitleBackgroundOpacity, providerConfig: config, modelProfiles: nextProfiles });
       await chrome.storage.local.remove(['apiKey', 'model']);
       profiles = nextProfiles;
       status('已保存。首次更新后，请刷新视频页面。');

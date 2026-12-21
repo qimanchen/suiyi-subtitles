@@ -37,7 +37,10 @@ async function openExtensionPage(filename) {
   return tabs.length ? chrome.tabs.update(tabs[0].id, { active: true }) : chrome.tabs.create({ url });
 }
 async function publicSettings() {
-  const settings = await chrome.storage.local.get({ enabled: false, mode: 'translate', subtitlePositions: {}, historyEnabled: true });
+  const settings = await chrome.storage.local.get({ enabled: false, mode: 'translate', subtitlePositions: {}, historyEnabled: true, subtitleBackgroundOpacity: 82 });
+  settings.subtitleBackgroundOpacity = typeof settings.subtitleBackgroundOpacity === 'number' && Number.isFinite(settings.subtitleBackgroundOpacity)
+    ? Math.max(0, Math.min(100, settings.subtitleBackgroundOpacity))
+    : 82;
   settings.configurationError = '';
   if (settings.enabled && settings.mode === 'translate') {
     try {
@@ -49,7 +52,7 @@ async function publicSettings() {
   return settings;
 }
 chrome.storage.onChanged.addListener(async (changes, area) => {
-  if (area !== 'local' || !['enabled', 'mode', 'apiKey', 'model', 'providerConfig', 'subtitlePositions', 'historyEnabled'].some(key => key in changes)) return;
+  if (area !== 'local' || !['enabled', 'mode', 'apiKey', 'model', 'providerConfig', 'subtitlePositions', 'historyEnabled', 'subtitleBackgroundOpacity'].some(key => key in changes)) return;
   const settings = await publicSettings();
   for (const tabId of subscribers) {
     chrome.tabs.sendMessage(tabId, { type: 'settings', settings }).catch(() => subscribers.delete(tabId));

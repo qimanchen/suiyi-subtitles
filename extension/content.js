@@ -112,6 +112,10 @@
   });
   statusButton.addEventListener('click', () => panel.toggle(indicator));
 
+  function applyBackgroundOpacity(value) {
+    const percent = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 82;
+    box.style.backgroundColor = `rgba(0,0,0,${(percent / 100).toFixed(2)})`;
+  }
   function clear() { last = ''; clearTimeout(timer); box.hidden = true; }
   function mount(player) {
     if (host.parentNode === player && indicator.parentNode === player) return;
@@ -128,12 +132,13 @@
   }
   function applySettings(value) {
     settingsReady = true;
+    applyBackgroundOpacity(value.subtitleBackgroundOpacity);
     if (JSON.stringify(settings) === JSON.stringify(value)) return;
     const saved = value.subtitlePositions?.[location.hostname];
     if (!drag && saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) position = { ...saved };
     place();
-    const { subtitlePositions: previousPositions, historyEnabled: previousHistory, ...previous } = settings;
-    const { subtitlePositions: nextPositions, historyEnabled: nextHistory, ...next } = value;
+    const { subtitlePositions: previousPositions, historyEnabled: previousHistory, subtitleBackgroundOpacity: previousBackgroundOpacity, ...previous } = settings;
+    const { subtitlePositions: nextPositions, historyEnabled: nextHistory, subtitleBackgroundOpacity: nextBackgroundOpacity, ...next } = value;
     settings = value;
     if (JSON.stringify(previous) === JSON.stringify(next)) return;
     clear(); loadedUrl = ''; adapter.reset(); session = newSession();

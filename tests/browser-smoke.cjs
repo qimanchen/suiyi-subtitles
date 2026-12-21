@@ -51,6 +51,12 @@ const url = 'https://learn.deeplearning.ai/courses/retrieval-augmented-generatio
     await target.filter({ hasText: 'Welcome to' }).waitFor();
     assert.equal(await page.evaluate(() => window.requests.length), 0);
     const subtitleBox = page.locator('[data-light-subtitle] .box');
+    await page.evaluate(() => window.settingsListener({ type: 'settings', settings: { enabled: true, mode: 'direct', subtitleBackgroundOpacity: 0 } }));
+    assert.equal(await subtitleBox.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+    await page.evaluate(() => window.settingsListener({ type: 'settings', settings: { enabled: true, mode: 'direct', subtitleBackgroundOpacity: 45 } }));
+    assert.equal(await subtitleBox.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0.45)');
+    assert.equal(await page.evaluate(() => window.requests.length), 0);
+    await page.evaluate(() => window.settingsListener({ type: 'settings', settings: { enabled: true, mode: 'direct', subtitleBackgroundOpacity: 82 } }));
     await page.evaluate(() => {
       window.playerClicks = 0;
       document.querySelector('.lesson-video-player').addEventListener('click', () => window.playerClicks++);
@@ -117,6 +123,6 @@ const url = 'https://learn.deeplearning.ai/courses/retrieval-augmented-generatio
     await target.filter({ hasText: 'Next lesson subtitle.' }).waitFor();
     await page.evaluate(() => window.settingsListener({ type: 'settings', settings: { enabled: false, mode: 'direct' } }));
     await page.locator('[data-light-subtitle] .box').waitFor({ state: 'hidden' });
-    console.log('PASS: drag, saved position, resize bounds, double-click reset, no player click, disabled status, cue gaps, translation, slow-model lookahead, SPA switch');
+    console.log('PASS: background opacity, drag, saved position, resize bounds, double-click reset, no player click, disabled status, cue gaps, translation, slow-model lookahead, SPA switch');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
