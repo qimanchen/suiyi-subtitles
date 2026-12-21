@@ -12,6 +12,6 @@
   "action": {"default_popup": "popup.html", "default_title": "随译 · 自带 Key 的免费双语字幕"},
   "content_scripts": [
     {"matches": ["https://www.youtube.com/*"], "js": ["youtube-bridge.js"], "world": "MAIN", "run_at": "document_start"},
-    {"matches": ["https://www.youtube.com/*", "https://learn.deeplearning.ai/*", "https://www.deeplearning.ai/*"], "js": ["captions.js", "youtube.js", "adapters.js", "library-core.js", "panel.js", "content.js"]}
+    {"matches": ["https://www.youtube.com/*", "https://learn.deeplearning.ai/*", "https://www.deeplearning.ai/*"], "js": ["captions.js", "youtube.js", "adapters.js", "library-core.js", "runtime.js", "panel.js", "content.js"]}
   ]
 }

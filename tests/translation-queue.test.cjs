@@ -20,7 +20,10 @@ function setup(options = {}) {
   const script = source.match(/  const newSession = .*;/)[0] + '\nlet session = newSession();\n' +
     source.slice(source.indexOf('  function prepareRestore()'), source.indexOf('  function poll()')) +
     '\nglobalThis.api = { schedule, prefetch, prepareRestore, retranslateVideo, pump: () => pump(session), state: () => session, reset: (force = false) => { session = newSession(force); } };';
-  vm.runInNewContext(script, context);
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync('extension/runtime.js', 'utf8'), context);
+  vm.runInContext('globalThis.extension = SuiyiRuntime.connect(); globalThis.sendMessage = extension.sendMessage;', context);
+  vm.runInContext(script, context);
   return { ...context.api, calls, libraryCalls, advance: ms => { now += ms; }, restore: async () => { await new Promise(resolve => setImmediate(resolve)); }, settle: async (index, result) => { calls[index].resolve(result); await new Promise(resolve => setImmediate(resolve)); } };
 }
 test('prefetch leaves a free slot for current subtitles and promotes queued work', async () => {

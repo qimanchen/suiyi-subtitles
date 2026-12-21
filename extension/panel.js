@@ -1,5 +1,5 @@
 globalThis.SuiyiPanel = (() => {
-  function create({ getCurrent, getSettings, setEnabled, openSettings, openLibrary, retranslate }) {
+  function create({ getCurrent, getSettings, sendMessage, setEnabled, openSettings, openLibrary, retranslate }) {
     const host = document.createElement('div');
     host.dataset.suiyiPanel = '';
     host.style.cssText = 'position:fixed;z-index:2147483000;display:none;pointer-events:auto';
@@ -8,8 +8,8 @@ globalThis.SuiyiPanel = (() => {
     const find = id => root.getElementById(id), body = find('body');
     let record, requestVersion = 0;
     const api = async action => {
-      const response = await chrome.runtime.sendMessage({ type: 'library', ...action });
-      if (response.error) throw new Error(response.error);
+      const response = await sendMessage({ type: 'library', ...action });
+      if (response?.error) throw new Error(response.error);
       return response.result;
     };
     function feedback(text) { find('feedback').textContent = text; }
@@ -75,7 +75,12 @@ globalThis.SuiyiPanel = (() => {
     }
     function close() { host.style.display = 'none'; requestVersion++; }
     find('close').onclick = close; find('current').onclick = current; find('history').onclick = history;
-    find('settings').onclick = openSettings; find('library').onclick = openLibrary;
+    find('settings').onclick = async () => {
+      try { await openSettings(); } catch (error) { feedback(error.message); }
+    };
+    find('library').onclick = async () => {
+      try { await openLibrary(); } catch (error) { feedback(error.message); }
+    };
     find('toggle').onclick = async () => {
       try { await setEnabled(!getSettings().enabled); find('toggle').textContent = getSettings().enabled ? '关闭字幕' : '开启字幕'; }
       catch (error) { feedback(error.message); }

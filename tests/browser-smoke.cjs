@@ -10,13 +10,19 @@ const url = 'https://learn.deeplearning.ai/courses/retrieval-augmented-generatio
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
     const page = await browser.newPage();
-    await page.route('https://learn.deeplearning.ai/**', route => {
+    let failNextLessonFetch = false;
+    await page.route('https://learn.deeplearning.ai/**', async route => {
       const data = structuredClone(fixture);
       if (route.request().url().includes('/qq2xz/')) {
+        if (failNextLessonFetch) {
+          failNextLessonFetch = false;
+          await route.abort('failed');
+          return;
+        }
         data.props.pageProps.lessonId = 'qq2xz';
         data.props.pageProps.trpcState.json.queries[0].state.data.captions = [{ startInSeconds: 0, endInSeconds: 10, text: 'Next lesson subtitle.' }];
       }
-      route.fulfill({ contentType: 'text/html', body: '<!doctype html><style>.lesson-video-player{width:640px;height:360px}</style><div class="lesson-video-player"><div><video></video></div></div><script id="__NEXT_DATA__" type="application/json">' + JSON.stringify(data) + '</script>' });
+      await route.fulfill({ contentType: 'text/html', body: '<!doctype html><style>.lesson-video-player{width:640px;height:360px}</style><div class="lesson-video-player"><div><video></video></div></div><script id="__NEXT_DATA__" type="application/json">' + JSON.stringify(data) + '</script>' });
     });
     await page.goto(url);
     await page.evaluate(() => {
@@ -116,14 +122,33 @@ const url = 'https://learn.deeplearning.ai/courses/retrieval-augmented-generatio
     await target.filter({ hasText: '大型企业' }).waitFor();
     assert.ok((await target.textContent()).length <= 38);
     assert.ok((await target.boundingBox()).height <= 90);
+    failNextLessonFetch = true;
     await page.evaluate(() => {
       window.settingsListener({ type: 'settings', settings: { enabled: true, mode: 'direct' } });
       history.pushState({}, '', '/courses/retrieval-augmented-generation/lesson/qq2xz/module-1-introduction');
       document.querySelector('video').currentTime = 1;
     });
-    await target.filter({ hasText: 'Next lesson subtitle.' }).waitFor();
+    await target.filter({ hasText: '字幕加载失败' }).waitFor();
+    await target.filter({ hasText: 'Next lesson subtitle.' }).waitFor({ timeout: 10000 });
     await page.evaluate(() => window.settingsListener({ type: 'settings', settings: { enabled: false, mode: 'direct' } }));
     await page.locator('[data-light-subtitle] .box').waitFor({ state: 'hidden' });
-    console.log('PASS: background opacity, drag, saved position, resize bounds, double-click reset, no player click, disabled status, cue gaps, translation, slow-model lookahead, SPA switch');
+    const invalidationErrors = [];
+    page.on('pageerror', error => invalidationErrors.push(error.message));
+    await page.locator('[data-suiyi-status] button').click();
+    const toggleButton = page.locator('[data-suiyi-panel] #toggle');
+    await toggleButton.waitFor();
+    await page.evaluate(() => {
+      window.invalidatedRuntimeCalls = 0;
+      chrome.runtime.sendMessage = () => {
+        window.invalidatedRuntimeCalls++;
+        throw new Error('Extension context invalidated.');
+      };
+    });
+    await toggleButton.click();
+    await page.locator('[data-suiyi-status] button').filter({ hasText: '插件已更新，请刷新页面' }).waitFor();
+    await page.waitForTimeout(5200);
+    assert.equal(await page.evaluate(() => window.invalidatedRuntimeCalls), 1);
+    assert.deepEqual(invalidationErrors, []);
+    console.log('PASS: background opacity, drag, saved position, resize bounds, double-click reset, no player click, disabled status, cue gaps, translation, slow-model lookahead, SPA switch, invalidated extension cleanup');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

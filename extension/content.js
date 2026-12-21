@@ -4,6 +4,7 @@
   const newSession = (force = false) => ({ queue: [], pending: new Set(), results: new Map(), saved: new Map(), active: 0, current: null, inFlight: new Set(), force, restoreReady: true, restoreKey: '' });
   let session = newSession();
   let settingsReady = false, watchedUrl = '', lastRecordedAt = 0, lastTranscriptSignature = '';
+  let settingsTimer, pollTimer, loadAttempts = 0, lastLoadAt = 0;
   function currentRecord() {
     const video = adapter.video(), metadata = adapter.metadata();
     const source = video ? adapter.transcript(video) : { cues: [], sentences: [], completeness: 'partial', language: 'und' };
@@ -13,7 +14,7 @@
     return { video: { ...metadata, position: video?.currentTime || 0, duration: Number.isFinite(video?.duration) ? video.duration : 0 }, transcript: { language: source.language, completeness: source.completeness, cues: source.cues, translations } };
   }
   async function recordVideo(force = false) {
-    if (!settingsReady || settings.historyEnabled === false || !adapter.supported()) return;
+    if (extension.isInvalidated() || !settingsReady || settings.historyEnabled === false || !adapter.supported()) return;
     const video = adapter.video();
     if (!video || (!force && video.paused) || (video.paused && watchedUrl !== location.href)) return;
     if (!video.paused) watchedUrl = location.href;
@@ -27,8 +28,8 @@
     const signature = JSON.stringify([transcript.completeness, transcript.cues]);
     const snapshot = { ...record.video, transcript: { ...transcript, cues: signature === lastTranscriptSignature ? [] : transcript.cues } };
     try {
-      const response = await chrome.runtime.sendMessage({ type: 'library', action: 'record', snapshot });
-      if (!response.error && !response.result?.skipped) lastTranscriptSignature = signature;
+      const response = await sendMessage({ type: 'library', action: 'record', snapshot });
+      if (!response?.error && !response.result?.skipped) lastTranscriptSignature = signature;
     } catch { /* 本地资料库异常不影响视频字幕。 */ }
   }
   let positionedContainer, originalPosition;
@@ -52,7 +53,7 @@
     host.style.left = (x * 100) + '%'; host.style.top = (y * 100) + '%';
   }
   function savePosition() {
-    chrome.runtime.sendMessage({ type: 'saveSubtitlePosition', position }).catch(() => {});
+    sendMessage({ type: 'saveSubtitlePosition', position }).catch(() => {});
   }
   box.addEventListener('pointerdown', event => {
     if (event.button !== 0 || event.isPrimary === false) return;
@@ -95,25 +96,44 @@
   const statusRoot = indicator.attachShadow({ mode: 'closed' });
   statusRoot.innerHTML = '<style>button{border:1px solid #ffffff55;border-radius:16px;background:#15243be8;color:white;padding:5px 12px;font:12px/1.5 system-ui;cursor:pointer}</style><button type="button" title="打开随译设置">随译 · 正在连接</button>';
   const statusButton = statusRoot.querySelector('button');
+  function handleInvalidated() {
+    connectionError = '插件连接失败';
+    clearInterval(settingsTimer);
+    clearInterval(pollTimer);
+    clearTimeout(timer);
+    clear();
+    statusButton.textContent = '随译 · 插件已更新，请刷新页面';
+  }
+  const extension = SuiyiRuntime.connect(handleInvalidated);
+  const sendMessage = extension.sendMessage;
   let reportedPhase = '';
   function report(phase) {
     if (phase === reportedPhase) return;
     reportedPhase = phase;
     const video = adapter.video();
-    chrome.runtime.sendMessage({ type: 'reportStatus', phase, hasTimeline: !!video && adapter.frame(video).hasTimeline }).catch(() => {});
+    sendMessage({ type: 'reportStatus', phase, hasTimeline: !!video && adapter.frame(video).hasTimeline }).catch(() => {});
   }
   const panel = SuiyiPanel.create({
-    getCurrent: currentRecord, getSettings: () => settings,
+    getCurrent: currentRecord, getSettings: () => settings, sendMessage,
     setEnabled: async enabled => {
-      const response = await chrome.runtime.sendMessage({ type: 'setEnabled', enabled });
-      if (response.error) throw new Error(response.error);
+      const response = await sendMessage({ type: 'setEnabled', enabled });
+      if (response?.error) throw new Error(response.error);
       applySettings({ ...settings, enabled });
     },
-    openSettings: () => chrome.runtime.sendMessage({ type: 'openSettings' }),
-    openLibrary: () => chrome.runtime.sendMessage({ type: 'openLibrary' }),
+    openSettings: async () => {
+      const response = await sendMessage({ type: 'openSettings' });
+      if (response?.error) throw new Error(response.error);
+    },
+    openLibrary: async () => {
+      const response = await sendMessage({ type: 'openLibrary' });
+      if (response?.error) throw new Error(response.error);
+    },
     retranslate: retranslateVideo
   });
-  statusButton.addEventListener('click', () => panel.toggle(indicator));
+  statusButton.addEventListener('click', () => {
+    if (extension.isInvalidated()) location.reload();
+    else panel.toggle(indicator);
+  });
 
   function applyBackgroundOpacity(value) {
     const percent = typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 82;
@@ -146,13 +166,33 @@
     if (JSON.stringify(previous) === JSON.stringify(next)) return;
     clear(); loadedUrl = ''; adapter.reset(); session = newSession();
   }
+  function requestTimeline(retry = false) {
+    if (loadedUrl !== location.href) {
+      loadedUrl = location.href;
+      loadAttempts = 0;
+      lastLoadAt = 0;
+    }
+    if (adapter.state === 'loading' || adapter.state === 'ready') return;
+    if (retry) { loadAttempts = 0; lastLoadAt = 0; }
+    if (loadAttempts >= 3) return;
+    const delays = [0, 3000, 8000];
+    if (lastLoadAt && Date.now() - lastLoadAt < delays[loadAttempts]) return;
+    loadAttempts++;
+    lastLoadAt = Date.now();
+    adapter.load(loadedUrl).then(() => {
+      if (loadedUrl === location.href) recordVideo(true);
+    });
+  }
+  function retryTimeline() {
+    if (!document.hidden && adapter.state !== 'ready') requestTimeline(true);
+  }
   function prepareRestore() {
     const context = session, targetLanguage = settings.targetLanguage || 'Chinese';
     const key = location.href + '\n' + targetLanguage;
     if (context.restoreKey) return;
     context.restoreKey = key;
     context.restoreReady = false;
-    chrome.runtime.sendMessage({ type: 'library', action: 'translations', url: location.href, targetLanguage }).then(response => {
+    sendMessage({ type: 'library', action: 'translations', url: location.href, targetLanguage }).then(response => {
       if (context !== session || response?.error) return;
       for (const item of response.result?.translations || []) {
         if (typeof item.sourceText !== 'string' || typeof item.text !== 'string' || !item.text) continue;
@@ -166,14 +206,14 @@
   }
   async function retranslateVideo() {
     const targetLanguage = settings.targetLanguage || 'Chinese';
-    const response = await chrome.runtime.sendMessage({ type: 'library', action: 'clearTranslations', url: location.href, targetLanguage });
+    const response = await sendMessage({ type: 'library', action: 'clearTranslations', url: location.href, targetLanguage });
     if (response?.error) throw new Error(response.error);
     clear();
     session = newSession(true);
     session.restoreKey = location.href + '\n' + targetLanguage;
   }
   function pump(context) {
-    if (context !== session || !context.restoreReady) return;
+    if (extension.isInvalidated() || context !== session || !context.restoreReady) return;
     while (context.active < 2 && context.queue.length) {
       const index = context.queue.indexOf(context.current);
       // 最多一个预翻译请求，给当前字幕保留一个并发位。
@@ -184,7 +224,8 @@
       context.results.delete(text);
       context.active++;
       context.inFlight.add(text);
-      chrome.runtime.sendMessage({ type: 'translate', text, context: adapter.metadata(), force: context.force === true }).then(result => {
+      sendMessage({ type: 'translate', text, context: adapter.metadata(), force: context.force === true }).then(result => {
+        if (result?.extensionInvalidated) return;
         const value = result || { error: '模型未返回结果' };
         context.results.set(text, value.error ? { ...value, attempts, retryAt: Date.now() + 2000 * 2 ** (attempts - 1) } : value);
         if (context.results.size > 500) context.results.delete(context.results.keys().next().value);
@@ -217,6 +258,7 @@
     for (const next of frame.upcoming) schedule(next);
   }
   function poll() {
+    if (extension.isInvalidated()) return;
     if (location.href !== lastUrl) { lastUrl = location.href; clear(); loadedUrl = ''; adapter.reset(); session = newSession(); watchedUrl = ''; lastTranscriptSignature = ''; lastRecordedAt = 0; panel.close(); }
     const video = adapter.video();
     if (video !== boundVideo) { boundVideo = video; clear(); }
@@ -224,10 +266,7 @@
     if (!player || !adapter.supported()) { clear(); host.remove(); indicator.remove(); report('missing'); return; }
     mount(player);
     place();
-    if (settingsReady && (settings.enabled || settings.historyEnabled !== false) && loadedUrl !== location.href) {
-      loadedUrl = location.href;
-      adapter.load(loadedUrl).then(() => recordVideo(true));
-    }
+    if (settingsReady && (settings.enabled || settings.historyEnabled !== false)) requestTimeline();
     recordVideo();
     if (connectionError) { clear(); statusButton.textContent = '随译 · 请刷新页面'; return; }
     if (!settings.enabled) { clear(); statusButton.textContent = '随译 · 未开启，点此设置'; report('disabled'); return; }
@@ -266,19 +305,34 @@
     if (result?.error) statusButton.textContent = result.retryable && result.attempts < 3 ? '随译 · 请求失败，稍后自动重试' : '随译 · 翻译失败，点此设置';
     report(result?.error ? 'error' : result?.text ? 'translated' : 'translating');
   }
-  chrome.runtime.onMessage.addListener(message => {
+  extension.onMessage(message => {
     if (message.type === 'settings') applySettings(message.settings);
   });
   // 配置由可信后台转发，页面脚本无需接触密钥。
   function refreshSettings() {
-    chrome.runtime.sendMessage({ type: 'getSettings' }).then(value => {
+    sendMessage({ type: 'getSettings' }).then(value => {
+      if (value?.extensionInvalidated) return;
       connectionError = ''; if (value) applySettings(value);
     }).catch(() => { connectionError = '插件连接失败'; });
   }
   refreshSettings();
   // Service Worker 重启后订阅列表会丢失，定期读取状态以恢复配置同步。
-  setInterval(refreshSettings, 5000);
+  settingsTimer = setInterval(refreshSettings, 5000);
   document.addEventListener('pause', () => recordVideo(true), true);
+  function resumePage() {
+    if (document.hidden) return;
+    refreshSettings();
+    retryTimeline();
+    poll();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) recordVideo(true);
+    else resumePage();
+  });
+  window.addEventListener('pageshow', resumePage);
+  document.addEventListener('seeked', () => {
+    if (adapter.state !== 'ready') requestTimeline(true);
+  }, true);
   document.addEventListener('seeking', () => {
     clear();
     // 跳转后清除尚未发出的预翻译任务；已完成结果仍可回看复用。
@@ -286,5 +340,5 @@
     session.queue = [];
     session.current = null;
   }, true);
-  setInterval(poll, 200);
+  pollTimer = setInterval(poll, 200);
 })();
