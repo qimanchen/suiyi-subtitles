@@ -88,12 +88,17 @@ const courseUrl = 'https://learn.deeplearning.ai/courses/retrieval-augmented-gen
     assert.match(await library.locator('#usageBody').innerText(), /qwen-mt-plus/);
     const expectedUsage = await library.evaluate(async () => {
       const { tokenUsage } = await chrome.storage.local.get('tokenUsage');
-      return Object.values(tokenUsage.models).reduce((sum, row) => ({ input: sum.input + row.inputTokens, output: sum.output + row.outputTokens }), { input: 0, output: 0 });
+      return Object.values(tokenUsage.models).reduce((sum, row) => ({ input: sum.input + row.inputTokens, output: sum.output + row.outputTokens, words: sum.words + (row.sourceWords || 0), wordTokens: sum.wordTokens + (row.wordTokens || 0) }), { input: 0, output: 0, words: 0, wordTokens: 0 });
     });
     const number = value => value.toLocaleString('zh-CN');
     assert.equal(await library.locator('#usageInput').innerText(), number(expectedUsage.input));
     assert.equal(await library.locator('#usageOutput').innerText(), number(expectedUsage.output));
     assert.equal(await library.locator('#usageTotal').innerText(), number(expectedUsage.input + expectedUsage.output));
+    assert.equal(await library.locator('#usageWords').innerText(), number(expectedUsage.words));
+    const expectedAverage = expectedUsage.words ? (expectedUsage.wordTokens / expectedUsage.words).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
+    assert.equal(await library.locator('#usageAverage').innerText(), expectedAverage);
+    assert.equal(await library.locator('#usageFootWords').innerText(), number(expectedUsage.words));
+    assert.equal(await library.locator('#usageFootAverage').innerText(), expectedAverage);
     await library.click('#refreshUsage');
     assert.equal(await library.locator('#usageInput').innerText(), number(expectedUsage.input));
     await library.locator('.video').first().waitFor();

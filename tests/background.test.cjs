@@ -64,6 +64,8 @@ test('actual model calls accumulate token usage without counting cache hits twic
   assert.equal(row.endpoint, 'dashscope.aliyuncs.com');
   assert.equal(row.inputTokens, 24);
   assert.equal(row.outputTokens, 6);
+  assert.equal(row.sourceWords, 2);
+  assert.equal(row.wordTokens, 30);
   assert.equal(app.count(), 2);
 });
 

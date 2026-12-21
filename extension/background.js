@@ -59,10 +59,11 @@ chrome.storage.onChanged.addListener(async (changes, area) => {
   }
 });
 
-function recordUsage(config, usage) {
+function recordUsage(config, usage, sourceText = '') {
   const job = usageWrites.catch(() => {}).then(async () => {
     const stored = await chrome.storage.local.get(SuiyiUsage.storageKey);
-    const stats = SuiyiUsage.add(stored[SuiyiUsage.storageKey], config, usage);
+    const sourceWords = SuiyiUsage.countEnglishWords(sourceText);
+    const stats = SuiyiUsage.add(stored[SuiyiUsage.storageKey], config, { ...usage, sourceWords });
     await chrome.storage.local.set({ [SuiyiUsage.storageKey]: stats });
   });
   usageWrites = job.catch(() => {});
@@ -80,7 +81,7 @@ async function translate(text, context = {}) {
   if (cached[cacheKey]) return cached[cacheKey];
   if (pending.has(key)) return pending.get(key);
   const job = (async () => {
-    const result = await SuiyiModels.translate(config, text, fetch, context, usage => recordUsage(config, usage));
+    const result = await SuiyiModels.translate(config, text, fetch, context, usage => recordUsage(config, usage, text));
     // 限制本地缓存条目，避免长期观看占满扩展存储。
     const all = await chrome.storage.local.get(null);
     const keys = Object.keys(all).filter(k => k.startsWith('t:'));
