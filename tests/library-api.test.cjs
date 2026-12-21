@@ -3,9 +3,29 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm');
 function setup() {
   const stored = { libraryApiConfig: { enabled: false, token: 'test-read-token' } };
-  const context = { URL, isSupported: sender => sender.url?.startsWith('https://video.example/'), chrome: { runtime: { getURL: path => 'chrome-extension://test/' + path }, storage: { local: { get: async key => ({ [key]: stored[key] }) } } }, SuiyiLibrary: { list: async () => ({ total: 1, videos: [{ id: 'v1', title: 'Demo' }] }) } };
+  let cleanupCalls = 0;
+  const context = {
+    URL,
+    isSupported: sender => sender.url?.startsWith('https://video.example/'),
+    chrome: {
+      runtime: { getURL: path => 'chrome-extension://test/' + path },
+      storage: { local: {
+        get: async keys => {
+          if (typeof keys === 'string') return { [keys]: stored[keys] };
+          if (Array.isArray(keys)) return Object.fromEntries(keys.map(key => [key, stored[key]]));
+          return Object.fromEntries(Object.entries(keys).map(([key, fallback]) => [key, stored[key] === undefined ? fallback : stored[key]]));
+        },
+        set: async values => Object.assign(stored, values)
+      } }
+    },
+    SuiyiLibraryCore: { normalizeRetention: (input = {}) => ({ enabled: input.enabled !== false, maxVideos: input.maxVideos || 5000, cleanupBatchPercent: input.cleanupBatchPercent || 10 }) },
+    SuiyiLibrary: {
+      list: async () => ({ total: 1, videos: [{ id: 'v1', title: 'Demo' }] }),
+      cleanup: async () => { cleanupCalls++; return { removed: 2, total: 4 }; }
+    }
+  };
   vm.runInNewContext(fs.readFileSync('extension/library-api.js', 'utf8'), context);
-  return { api: context.SuiyiLibraryApi, stored };
+  return { api: context.SuiyiLibraryApi, stored, cleanupCount: () => cleanupCalls };
 }
 test('external API is closed by default and rejects wrong keys and remote origins', async () => {
   const { api, stored } = setup();
@@ -21,4 +41,28 @@ test('external API cannot delete records or access model configuration', async (
   for (const method of ['library.remove', 'getSettings', 'translate']) {
     assert.equal((await api.external({ jsonrpc: '2.0', id: 2, method, params: { token: 'test-read-token' } }, { url: 'http://127.0.0.1/' })).error.code, -32601);
   }
+});
+test('daily cleanup is throttled by persisted check state and force bypasses it', async () => {
+  const { api, stored, cleanupCount } = setup();
+  const first = await api.checkCleanup(false);
+  assert.equal(first.skipped, false);
+  assert.equal(first.lastRemoved, 2);
+  assert.equal(stored.libraryCleanupStatus.lastRemoved, 2);
+  const second = await api.checkCleanup(false);
+  assert.equal(second.skipped, true);
+  assert.equal(cleanupCount(), 1);
+  const forced = await api.checkCleanup(true);
+  assert.equal(forced.skipped, false);
+  assert.equal(cleanupCount(), 2);
+  stored.libraryCleanupStatus.lastCheckedAt -= 24 * 60 * 60 * 1000 + 1;
+  await api.checkCleanup(false);
+  assert.equal(cleanupCount(), 3);
+});
+test('saving retention validates and immediately runs cleanup', async () => {
+  const { api, cleanupCount } = setup();
+  const sender = { url: 'chrome-extension://test/library.html' };
+  const result = await api.handle({ action: 'setRetention', config: { enabled: true, maxVideos: 4000, cleanupBatchPercent: 20 } }, sender);
+  assert.equal(result.retention.maxVideos, 4000);
+  assert.equal(result.cleanupStatus.lastRemoved, 2);
+  assert.equal(cleanupCount(), 1);
 });

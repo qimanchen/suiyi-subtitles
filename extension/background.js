@@ -16,6 +16,11 @@ chrome.runtime.onInstalled.addListener(async () => {
     if (Number.isInteger(updateReturn.updateTabId)) await chrome.tabs.remove(updateReturn.updateTabId);
   } catch { /* 用户已经关闭了课页时不再操作其他标签。 */ }
 });
+function scheduleLibraryCleanup() {
+  SuiyiLibraryApi.checkCleanup(false).catch(() => {});
+}
+chrome.runtime.onStartup.addListener(scheduleLibraryCleanup);
+chrome.runtime.onInstalled.addListener(scheduleLibraryCleanup);
 function isSupported(sender) {
   try {
     const url = new URL(sender.url || sender.tab?.url);

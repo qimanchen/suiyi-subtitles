@@ -34,3 +34,38 @@ test('invalid cues cannot be advertised as complete', () => {
   const data = core.mergeTranscript(null, { completeness: 'full', cues: [{ start: -1, end: 2, text: 'invalid' }] });
   assert.equal(data.completeness, 'partial'); assert.equal(data.cues.length, 0);
 });
+test('automatic cleanup removes a batch only after exceeding the newest-record limit', () => {
+  const videos = count => Array.from({ length: count }, (_, index) => ({ id: `video-${String(index).padStart(5, '0')}`, firstViewedAt: index, lastViewedAt: index }));
+  assert.equal(core.planCleanup(videos(5000)).removeIds.length, 0);
+  const plan = core.planCleanup(videos(5001));
+  assert.equal(plan.batchSize, 500);
+  assert.equal(plan.removeIds.length, 500);
+  assert.equal(plan.removeIds[0], 'video-00000');
+  assert.equal(plan.removeIds.at(-1), 'video-00499');
+  assert.equal(core.planCleanup(videos(5001), { enabled: false }).removeIds.length, 0);
+  assert.equal(core.planCleanup(videos(1001), { maxVideos: 1000, cleanupBatchPercent: 50 }).removeIds.length, 500);
+  assert.equal(core.planCleanup(videos(2), { maxVideos: 1, cleanupBatchPercent: 1 }).removeIds.length, 1);
+});
+test('retention settings reject unsafe or non-integer bounds', () => {
+  assert.equal(core.normalizeRetention({ maxVideos: 100000 }).maxVideos, 100000);
+  assert.equal(core.normalizeRetention({ cleanupBatchPercent: 50 }).cleanupBatchPercent, 50);
+  for (const config of [{ maxVideos: 0 }, { maxVideos: 100001 }, { maxVideos: 1.5 }, { cleanupBatchPercent: 0 }, { cleanupBatchPercent: 51 }, { cleanupBatchPercent: 10.5 }]) {
+    assert.throws(() => core.normalizeRetention(config));
+  }
+});
+test('library folder writes request permission and replace the JSON snapshot', async () => {
+  const folderContext = {};
+  vm.runInNewContext(fs.readFileSync('extension/library-folder.js', 'utf8'), folderContext);
+  let content = '', permissionRequests = 0;
+  const writable = { write: async value => { content = value; }, close: async () => {}, abort: async () => {} };
+  const handle = {
+    name: 'Backups',
+    queryPermission: async () => 'prompt',
+    requestPermission: async () => { permissionRequests++; return 'granted'; },
+    getFileHandle: async (filename, options) => { assert.equal(filename, 'suiyi-library.json'); assert.equal(options.create, true); return { createWritable: async () => writable }; }
+  };
+  await folderContext.SuiyiLibraryFolder.write(handle, 'suiyi-library.json', '{"videos":[]}');
+  assert.equal(content, '{"videos":[]}');
+  assert.equal(permissionRequests, 1);
+  await assert.rejects(folderContext.SuiyiLibraryFolder.write({ ...handle, requestPermission: async () => 'denied' }, 'suiyi-library.json', '{}'), /权限/);
+});

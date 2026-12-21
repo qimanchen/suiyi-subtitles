@@ -65,6 +65,29 @@ globalThis.SuiyiLibrary = (() => {
     for (const video of videos) records.push(await get(video.id));
     return { schemaVersion: 1, exportedAt: new Date().toISOString(), videos: records };
   }
+  function cleanup(input = {}) {
+    const job = writes.catch(() => {}).then(async () => {
+      const config = SuiyiLibraryCore.normalizeRetention(input);
+      const videos = await read('videos');
+      const planned = SuiyiLibraryCore.planCleanup(videos, config);
+      if (!planned.removeIds.length) return { removed: 0, batchSize: planned.batchSize, total: videos.length };
+      const ids = planned.removeIds;
+      const database = await db();
+      await new Promise((resolve, reject) => {
+        const transaction = database.transaction(['videos', 'transcripts'], 'readwrite');
+        for (const id of ids) {
+          transaction.objectStore('videos').delete(id);
+          transaction.objectStore('transcripts').delete(id);
+        }
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(new Error('自动清理失败'));
+        transaction.onabort = () => reject(new Error('自动清理被中断'));
+      });
+      return { removed: ids.length, batchSize: planned.batchSize, total: videos.length - ids.length };
+    });
+    writes = job.catch(() => {});
+    return job;
+  }
   async function remove(id) {
     await writes.catch(() => {});
     const database = await db();
@@ -75,5 +98,5 @@ globalThis.SuiyiLibrary = (() => {
       transaction.onerror = () => reject(new Error('删除失败'));
     });
   }
-  return { save, list, get, exportAll, remove };
+  return { save, list, get, exportAll, cleanup, remove };
 })();

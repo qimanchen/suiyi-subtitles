@@ -92,6 +92,22 @@ const courseUrl = 'https://learn.deeplearning.ai/courses/retrieval-augmented-gen
     const downloadEvent = library.waitForEvent('download');
     await library.click('#exportAll');
     assert.equal((await downloadEvent).suggestedFilename(), 'suiyi-library.json');
+    assert.equal(await library.locator('#clearFolder').isHidden(), true);
+    assert.equal(await library.evaluate(() => typeof window.showDirectoryPicker), 'function');
+    await library.evaluate(() => { window.showDirectoryPicker = async () => navigator.storage.getDirectory(); });
+    await library.click('#chooseFolder');
+    await library.locator('#clearFolder').waitFor({ state: 'visible' });
+    await library.click('#exportAll');
+    await library.locator('#feedback').filter({ hasText: '已备份到' }).waitFor();
+    const backup = await library.evaluate(async () => {
+      const directory = await navigator.storage.getDirectory();
+      const handle = await directory.getFileHandle('suiyi-library.json');
+      return JSON.parse(await (await handle.getFile()).text());
+    });
+    assert.equal(backup.videos.length, 1);
+    await library.reload();
+    await library.locator('.video').first().waitFor();
+    assert.equal(await library.locator('#clearFolder').isVisible(), true);
     // 本机外部调用默认拒绝；测试中显式开启后才可通过只读 JSON-RPC 读取。
     const apiPage = await context.newPage();
     await context.route('http://localhost/**', route => route.fulfill({ contentType: 'text/html', body: '<title>Local API test</title>' }));
@@ -108,6 +124,41 @@ const courseUrl = 'https://learn.deeplearning.ai/courses/retrieval-augmented-gen
     await library.uncheck('#apiEnabled');
     await library.waitForTimeout(100);
     assert.ok((await external(token)).error);
-    console.log('PASS: real extension injection, translation, in-page menu, played-video capture, full transcript persistence, library UI/export and gated localhost API');
+    await library.evaluate(() => new Promise((resolve, reject) => {
+      const opening = indexedDB.open('suiyi-video-library', 1);
+      opening.onerror = () => reject(opening.error);
+      opening.onsuccess = () => {
+        const transaction = opening.result.transaction(['videos', 'transcripts'], 'readwrite');
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+        for (let i = 0; i < 5; i++) {
+          const id = `old-${i}`;
+          transaction.objectStore('videos').put({ id, url: `https://www.youtube.com/watch?v=old${i}`, site: 'www.youtube.com', title: `Old ${i}`, firstViewedAt: 1000 + i, lastViewedAt: 1000 + i });
+          transaction.objectStore('transcripts').put({ id, language: 'en', completeness: 'partial', cues: [], translations: [] });
+        }
+      };
+    }));
+    await library.reload();
+    await library.locator('.video').first().waitFor();
+    await library.locator('#maxVideos').fill('4');
+    await library.locator('#cleanupBatchPercent').fill('50');
+    await library.click('#saveRetention');
+    await library.locator('#feedback').filter({ hasText: '本次删除 2 条最旧记录' }).waitFor();
+    await library.locator('#count').filter({ hasText: '4 个视频' }).waitFor();
+    const remaining = await library.evaluate(() => new Promise((resolve, reject) => {
+      const opening = indexedDB.open('suiyi-video-library', 1);
+      opening.onerror = () => reject(opening.error);
+      opening.onsuccess = () => {
+        const db = opening.result, transaction = db.transaction(['videos', 'transcripts'], 'readonly');
+        const videos = transaction.objectStore('videos').getAll(), transcripts = transaction.objectStore('transcripts').getAll();
+        transaction.oncomplete = () => resolve({ videos: videos.result, transcripts: transcripts.result });
+        transaction.onerror = () => reject(transaction.error);
+      };
+    }));
+    assert.equal(remaining.videos.length, 4);
+    assert.equal(remaining.transcripts.length, 4);
+    assert.equal(remaining.videos.some(video => video.id === 'old-0'), false);
+    assert.equal(remaining.videos.some(video => video.id === 'old-1'), false);
+    console.log('PASS: real extension injection, translation, in-page menu, played-video capture, full transcript persistence, library folder, retention cleanup and gated localhost API');
   } finally { await context.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
